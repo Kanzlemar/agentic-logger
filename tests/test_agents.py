@@ -863,3 +863,12 @@ def test_a_window_that_could_not_be_saved_is_tried_again(monkeypatch):
     watcher._check_activity()
     watcher._check_activity()
     assert saved == ['failed', 'Docs']
+
+
+def test_summary_leaves_out_its_own_length(monkeypatch):
+    from agents.llm_processor import LLMProcessor
+
+    monkeypatch.setattr(LLMProcessor, 'available', True)
+    processor = LLMProcessor()
+    monkeypatch.setattr(processor, '_call_ollama', lambda prompt, **kwargs: 'Budget is set. (137 characters)')
+    assert processor.summarize_content('text') == 'Budget is set.'
