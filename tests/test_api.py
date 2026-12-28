@@ -624,3 +624,27 @@ def test_clipboard_kinds_can_be_filtered(app, client):
     for kind in ('url', 'text', 'image'):
         found = client.get(f'/api/clipboard?content_type={kind}&search=kind').get_json()['data']
         assert [event['raw_content'] for event in found] == [f'kind {kind}']
+
+
+def test_capture_status_shows_a_pause_and_a_dead_capture(app, client, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from agents.orchestrator import EventOrchestrator
+    from extensions import db
+    from models_extended import CaptureStatus
+
+    def state():
+        return client.get('/api/capture').get_json()['state']
+
+    assert state() == 'stopped'
+    capture = EventOrchestrator(app, db)
+    for reported in ('running', 'paused', 'stopped', 'running'):
+        capture.report_status(reported)
+        assert state() == reported
+
+    with app.app_context():
+        db.session.merge(CaptureStatus(id=1, state='running', seen_at=datetime.utcnow() - timedelta(minutes=5)))
+        db.session.commit()
+    assert state() == 'stopped'
+    with app.app_context():
+        db.session.delete(db.session.get(CaptureStatus, 1))
+        db.session.commit()

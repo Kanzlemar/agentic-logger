@@ -26,7 +26,7 @@ git clone https://github.com/jayhemnani9910/agentic-logger && cd agentic-logger 
 
 The dashboard is now at <http://localhost:3000>.
 
-To update later, run `git pull && ./setup.sh`. The pull alone is not enough: the containers have to be rebuilt too.
+To update later, run `git pull && ./setup.sh`. The pull alone is not enough: the containers have to be rebuilt too. Then stop and start `./capture.sh`, unless it starts by itself at login.
 
 ## Start capturing
 
@@ -92,7 +92,7 @@ flowchart LR
     G --> H[React dashboard]
 ```
 
-The dashboard refreshes itself every 10 seconds. Copy anything back with one click, filter a list by text or kind, or show only the commands that failed.
+The dashboard refreshes itself every 10 seconds, and says at the top when capture is paused or not running. Copy anything back with one click, filter a list by text or kind, or show only the commands that failed.
 
 Search in two ways: press Enter to search the clipboard by meaning, or Shift+Enter to find exact words in copies, windows and commands.
 
@@ -144,6 +144,7 @@ Copy `.env.example` to `.env` to change a setting. All are optional.
 | `POST /api/search` | Search everything captured |
 | `POST /api/search/semantic`, `/api/search/keywords` | Search the clipboard |
 | `GET /api/timeline?at=<time>&minutes=10` | Everything around one moment |
+| `GET /api/capture` | Whether capture is running, paused or stopped |
 | `GET /api/stats` | Capture counts and top apps |
 | `POST /api/events`, `GET /api/events` | Log events from your own agents |
 | `POST /api/sessions`, `GET`/`PUT /api/sessions/<agent_id>` | Track agent sessions |
