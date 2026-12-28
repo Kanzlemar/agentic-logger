@@ -129,10 +129,11 @@ Respond ONLY with a JSON array of tags:
             return None
         # Small models sometimes escape the quotes or put a code fence around the list
         array = re.search(r'\[.*\]', result.replace('\\"', '"'), re.DOTALL)
+        text = array.group() if array else f'[{result}]'
         try:
-            tags = json.loads(array.group()) if array else result.split(',')
+            tags = json.loads(text)
         except ValueError:
-            tags = array.group().split(',')
+            tags = text.split(',')
         tags = [tag.strip(' \n[]"\'`') for tag in tags if isinstance(tag, str)]
         return [tag for tag in tags if 0 < len(tag) < 40][:5]
 
