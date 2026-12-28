@@ -17,24 +17,50 @@ IMAGE_DIR = os.path.expanduser(os.getenv('IMAGE_DIR', '~/.local/share/agentic_lo
 # Window fields that go through the filter, as the copied text does
 WINDOW_FIELDS = ('window_title', 'application', 'url')
 
+# Runs on every copy of any size, so gaps are bounded: an open .* takes minutes on a long line
 SENSITIVE_PATTERNS = [
     re.compile(pattern, re.IGNORECASE) for pattern in (
         # Also the end of names like PGPASSWORD, POSTGRES_PASSWORD or AWS_SECRET_ACCESS_KEY;
         # pwd only as a whole word, so OLDPWD=/home/me is kept
-        r"((?:\b|(?<=_))pwd|password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?token|access[_-]?key)"
+        r"((?:\b|(?<=_))pwd|_pass|password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key"
+        r"|access[_-]?token|access[_-]?key|secret[_-]?key(?:[_-]?base)?)"
         r"\b[\"']?\s*[:=]\s*\S+",  # also quoted keys, as in JSON
+        r"(?-i:\b(?:[A-Z0-9_]*_)?(?:PASS|KEY)=[^\s=]+)",  # PASS=, STRIPE_KEY=, only in capitals: sort(key=len) is code
+        # --password hunter2, but not $PASSWORD, <password> or a sentence about the flag
+        r"\s--?[a-z-]*(?:password|passwd|passphrase|token|secret|api-?key)\s+[\"']?"
+        r"(?!(?:flag|option|argument|parameter|to|is|are|and|or|if|for|as|in|with|from|instead)\b)[^\s$<\"'-]",
+        r"\b(?:mysql\w*|mariadb|sshpass)\b[^\n]{0,300}\s-p\s*[^\s-]",
+        r"\blogin\s[^\n]{0,300}\s-p[\s=]*[^\s$-]",  # docker login -u me -p hunter2
         r"\bbearer\s+[a-z0-9._~+/-]{10,}",
+        r"\bauthorization[\"']?\s*[:=]\s*[\"']?(?:basic|token|digest|apikey)\s+\S+",
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
         r"\b(credit card|ssn|social security)\b",
-        r"\b(sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{36}|github_pat_[a-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b",
-        r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s/@]+@",  # user:password@ in a URL
-        r"\b(curl|wget)\b.*\s(-u|--user)[\s=]*\S+:\S+",  # curl -u user:password, not docker -u 1000:1000
+        r"\b(sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{36}|github_pat_[a-z0-9_]{20,}|A[KS]IA[0-9A-Z]{16})\b",
+        # Stripe, Slack, GitLab, Google, npm, Hugging Face, SendGrid, PyPI
+        r"\b([sr]k_(?:live|test)_[a-z0-9]{16,}|xox[a-z]-[a-z0-9-]{10,}|glpat-[a-z0-9_-]{16,}|AIza[a-z0-9_-]{35}"
+        r"|npm_[a-z0-9]{36}|(?-i:hf_[a-zA-Z0-9]{30,})|(?-i:SG\.[\w-]{16,}\.[\w-]{16,})|pypi-[a-z0-9_-]{50,})",
+        r"\beyJ[a-z0-9_-]{8,}\.eyJ[a-z0-9_-]{8,}\.",  # JSON web token
+        r"\b[a-z][a-z0-9+.-]{0,30}://[^\s:/@]*:[^\s/@]+@",  # user:password@ in a URL
+        r"\b(curl|wget)\b.{0,2000}\s(-u|--user)[\s=]*\S+:\S+",  # curl -u user:password, not docker -u 1000:1000
     )
 ]
 
+# 15 or 16 digits starting like a payment card, in one run or in the groups printed on it
+CARD_NUMBER = re.compile(r'(?<![\w.-])(?:[2-6]\d{3}([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d{2}([ -]?)\d{6}\2\d{5})(?![\w-]|\.\d)')
+
+
+def _has_card_number(text: str) -> bool:
+    """True for a number with a valid card check digit (Luhn), so most other long numbers are kept"""
+    for match in CARD_NUMBER.finditer(text):
+        digits = [int(char) for char in match.group() if char.isdigit()][::-1]
+        if sum(digits[::2] + [sum(divmod(2 * digit, 10)) for digit in digits[1::2]]) % 10 == 0:
+            return True
+    return False
+
+
 def filter_sensitive_content(text: str) -> str:
     """Replace the whole text when it looks like it holds a credential"""
-    if any(pattern.search(text) for pattern in SENSITIVE_PATTERNS):
+    if any(pattern.search(text) for pattern in SENSITIVE_PATTERNS) or _has_card_number(text):
         return SENSITIVE_PLACEHOLDER
     return text
 

@@ -23,6 +23,24 @@ from agents.ocr_agent import SENSITIVE_PLACEHOLDER, filter_sensitive_content
     'PGPASSWORD=hunter2 psql',
     'curl --user=admin:hunter2 https://example.com',
     "{'api_key': 'abc123'}",
+    'SECRET_KEY=abc123',
+    'STRIPE_KEY=abc123',
+    'DB_PASS=hunter2',
+    'passphrase: correct horse',
+    'redis://:hunter2@cache.example.com',
+    'deploy --token abc123',
+    'mysql --password hunter2 shop',
+    'mysql -u root -phunter2 shop',
+    'sshpass -p hunter2 ssh me@example.com',
+    'docker login -u me -p hunter2',
+    'Authorization: Basic dXNlcjpwYXNz',
+    'sk_' + 'live_abcdefghijklmnop1234',  # split, so secret scanners do not flag this file
+    'xoxb' + '-123456789012-abcdefghijkl',
+    'glpat' + '-abcdefghij1234567890',
+    'AIza' + 'SyA1234567890abcdefghijklmnopqrstuv',
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl',
+    'card 4111 1111 1111 1111',
+    '378282246310005',
 ])
 def test_credentials_are_filtered(text):
     assert filter_sensitive_content(text) == SENSITIVE_PLACEHOLDER
@@ -31,9 +49,19 @@ def test_credentials_are_filtered(text):
 @pytest.mark.parametrize('text', ['pwd', 'my keyboard key is stuck', 'a secret recipe', 'max_tokens=4096',
                                   'https://example.com/path', 'git@github.com:user/repo.git',
                                   'docker run -u 1000:1000 alpine', 'rsync -u host:path .', 'OLDPWD=/home/me',
-                                  'secretary: Ann'])
+                                  'secretary: Ann', 'sorted(names, key=len)', 'primary_key=True', 'bypass=1',
+                                  'PASS: test_login', 'pass the --token flag to it', 'deploy --token $DEPLOY_TOKEN',
+                                  'docker run -p 80:80 nginx', 'ssh -p 2222 host', 'tail login.log; mkdir -p logs',
+                                  'order 4111 1111 1111 1112', '1700000000000000'])
 def test_ordinary_text_is_kept(text):
     assert filter_sensitive_content(text) == text
+
+
+@pytest.mark.parametrize('word', ['a-', 'curl ', 'mysql ', 'login ', '4111 ', 'A_KEY_'])
+def test_filter_is_fast_on_long_lines(word):
+    started = time.monotonic()
+    filter_sensitive_content(word * (200_000 // len(word)))
+    assert time.monotonic() - started < 2
 
 
 @pytest.mark.parametrize('content, expected', [
