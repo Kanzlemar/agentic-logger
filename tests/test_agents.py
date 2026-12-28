@@ -843,3 +843,23 @@ def test_finds_its_place_in_a_rewritten_history(logger, drop, unchanged):
     second = command_logger.read_new_commands()
 
     assert [c['command'].split(' x')[0] for c in first + second] == [f'new {i}' for i in range(5)]
+
+
+def test_a_window_that_could_not_be_saved_is_tried_again(monkeypatch):
+    from agents.activity_watcher import ActivityWatcher
+
+    saved = []
+
+    def save(window):
+        if not saved:
+            saved.append('failed')
+            raise RuntimeError('database is down')
+        saved.append(window['window_title'])
+
+    watcher = ActivityWatcher(on_change_callback=save)
+    monkeypatch.setattr(watcher, '_get_active_window', lambda: {'window_title': 'Docs', 'application': 'Editor'})
+    with pytest.raises(RuntimeError):
+        watcher._check_activity()
+    watcher._check_activity()
+    watcher._check_activity()
+    assert saved == ['failed', 'Docs']
