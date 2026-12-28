@@ -40,7 +40,9 @@ services:
     volumes:
       - ./backend:/app
       - ./logs:/app/logs
-      - huggingface_cache:/root/.cache/huggingface
+      - huggingface_cache:/cache/huggingface
+      # Copied images, saved by ./capture.sh, so the dashboard can show them
+      - ${IMAGE_DIR:-~/.local/share/agentic_logger/images}:/images
     networks:
       - agentic-network
     healthcheck:

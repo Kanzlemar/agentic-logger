@@ -18,9 +18,8 @@ fi
 
 echo "✅ Docker found"
 
-# Create necessary directories
-mkdir -p backend/logs
-mkdir -p frontend
+# Folders shared with the containers. Made here, because Docker would make them owned by root
+mkdir -p logs backend/logs "$HOME/.local/share/agentic_logger/images"
 
 echo "✅ Directories created"
 
@@ -42,15 +41,19 @@ echo "✅ Images built successfully"
 echo "🚀 Starting services..."
 docker compose up -d
 
-echo "✅ Services started"
-
-# Wait for services to be ready
-echo "⏳ Waiting for services to be ready..."
-sleep 10
-
-# Check health
-echo "🏥 Checking health..."
-docker compose ps
+# Wait until the API answers through its own health check
+echo "⏳ Waiting for the API..."
+for _ in $(seq 60); do
+    HEALTH=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q backend)" 2>/dev/null || true)
+    [ "$HEALTH" = healthy ] && break
+    sleep 2
+done
+if [ "$HEALTH" != healthy ]; then
+    echo "❌ The API did not start. Its last messages:"
+    docker compose logs --tail 20 backend
+    exit 1
+fi
+echo "✅ Services started. The dashboard takes up to a minute more the first time."
 
 echo ""
 echo "════════════════════════════════════════"

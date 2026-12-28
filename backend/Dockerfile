@@ -27,6 +27,9 @@ COPY . .
 # Create logs directory
 RUN mkdir -p /app/logs
 
+# Folders shared with the host, see docker-compose.yml
+ENV HF_HOME=/cache/huggingface IMAGE_DIR=/images PYTHONDONTWRITEBYTECODE=1
+
 # Expose port
 EXPOSE 8000
 
@@ -34,5 +37,7 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
-# Run gunicorn
+# Give up root, then run gunicorn. Copied out of /app, which a folder of the host replaces
+COPY entrypoint.sh /usr/local/bin/agentic-logger-entrypoint
+ENTRYPOINT ["agentic-logger-entrypoint"]
 CMD ["gunicorn", "--workers", "1", "--threads", "4", "--bind", "0.0.0.0:8000", "--timeout", "120", "--chdir", "/app", "app:create_app()"]
