@@ -316,11 +316,13 @@ const ActivityDashboard = () => {
                     >
                       <div className="command-header">
                         <span className="command-time">{formatWhen(event.timestamp)}</span>
-                        {event.exit_code != null && (
+                        {event.exit_code != null ? (
                           <span className={`exit-code ${event.exit_code === 0 ? 'success' : 'error'}`}>
                             {event.exit_code === 0 ? '✅' : '❌'} Exit {event.exit_code}
                             {event.full_metadata?.duration != null && ` · ${formatDuration(event.full_metadata.duration)}`}
                           </span>
+                        ) : event.full_metadata?.duration != null && (
+                          <span className="exit-code">⏹️ {formatDuration(event.full_metadata.duration)}</span>
                         )}
                         <CopyButton text={event.command} />
                       </div>

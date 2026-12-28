@@ -1,3 +1,4 @@
+import os
 import pytest
 
 
@@ -224,6 +225,25 @@ def test_image_outside_the_image_folder_is_never_removed(app, tmp_path, monkeypa
     assert outside.exists()
     with app.app_context():
         assert DeletedImage.query.count() == 0
+
+
+def test_images_are_removed_by_name_after_a_move_to_another_machine(app, tmp_path, monkeypatch):
+    from agents import ocr_agent
+    from extensions import db
+    from images import remove_deleted_images
+    from models_extended import ClipboardEvent, DeletedImage
+
+    monkeypatch.setattr(ocr_agent, 'IMAGE_DIR', str(tmp_path))
+    for name in ('gone.png', 'used.png'):
+        (tmp_path / name).write_bytes(b'png')
+    with app.app_context():
+        event = ClipboardEvent(raw_content='still here', image_path='/home/old/images/used.png')
+        db.session.add_all([event, DeletedImage(path='/home/old/images/gone.png'), DeletedImage(path='/other/used.png')])
+        db.session.commit()
+        remove_deleted_images()
+        db.session.delete(event)
+        db.session.commit()
+    assert sorted(os.listdir(tmp_path)) == ['used.png']
 
 
 def test_old_events_are_removed_after_retention_days(app, tmp_path, monkeypatch):
