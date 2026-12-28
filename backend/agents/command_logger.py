@@ -21,6 +21,8 @@ HOOK_FIELDS = 6
 # A shell whose history grows this long after its hook last ran has no hook any more
 HOOK_EXPIRES_SECONDS = 24 * 3600
 
+TAIL_BYTES = 1024
+
 # About five minutes of checks, so a short database outage loses nothing
 MAX_DELIVERY_TRIES = 60
 
@@ -47,6 +49,8 @@ class CommandLogger:
         self.zsh_history_file = os.path.expanduser('~/.zsh_history')
         self.hook_dir = HOOK_DIR
         self.positions: Dict[str, int] = {}
+        # The bytes just before each position, to find the place again when the shell rewrites its file
+        self.tails: Dict[str, bytes] = {}
         # Read from history but not saved yet
         self.pending: list[Dict[str, Any]] = []
         self.active_history = None
@@ -66,21 +70,48 @@ class CommandLogger:
 
     def _read_new_lines(self, path: str) -> list[str]:
         """Complete lines added to a history file since the last read"""
-        size = os.path.getsize(path)
         position = self.positions.get(path, 0)
-        if position > size:
-            # File was trimmed: carry on from its end
-            self.positions[path] = size
-            return []
-
+        tail = self.tails.get(path, b'')
         with open(path, 'rb') as f:
-            f.seek(position)
+            f.seek(max(0, position - len(tail)))
             data = f.read()
+            if data.startswith(tail):
+                data = data[len(tail):]
+            else:
+                # The shell dropped old lines to keep the file at its size limit, so everything moved
+                f.seek(0)
+                data = f.read()
+                if not data:
+                    # Emptied, or about to be written again: start over, but still skip what was read before
+                    self.positions[path] = 0
+                    return []
+                found = self._find_place(data, tail)
+                # Lines that cannot be told apart from old ones are skipped, except in a file that was emptied
+                position = found if found is not None else len(data) if position else 0
+                tail, data = data[:position], data[position:]
 
         # A line still being written is left for the next read
         end = data.rfind(b'\n') + 1
         self.positions[path] = position + end
+        self.tails[path] = (tail + data[:end])[-TAIL_BYTES:]
         return self._decode(path, data[:end])
+
+    @staticmethod
+    def _find_place(data: bytes, tail: bytes) -> Optional[int]:
+        """Where the lines after tail start in a rewritten history file"""
+        # The last line alone is enough when lines before it were removed as duplicates
+        last_line = b'\n' + tail.rstrip(b'\n').rsplit(b'\n', 1)[-1] + b'\n'
+        for known in (tail, last_line):
+            found = data.rfind(known)
+            if found >= 0:
+                return found + len(known)
+        return None
+
+    def _start_at_end(self, path: str):
+        with open(path, 'rb') as f:
+            self.positions[path] = f.seek(0, os.SEEK_END)
+            f.seek(max(0, self.positions[path] - TAIL_BYTES))
+            self.tails[path] = f.read()
 
     def _decode(self, path: str, data: bytes) -> list[str]:
         """Lines of raw history; NUL is dropped because PostgreSQL text cannot hold it"""
@@ -227,7 +258,8 @@ class CommandLogger:
         os.makedirs(self.hook_dir, mode=0o700, exist_ok=True)
         os.chmod(self.hook_dir, 0o700)
         open(os.path.join(self.hook_dir, 'on'), 'w').close()
-        self.positions = {path: os.path.getsize(path) for path, _ in self._history_files()}
+        for path, _ in self._history_files():
+            self._start_at_end(path)
         self.active_history = self._get_active_shell_history()
 
         def monitor_loop():
