@@ -79,6 +79,7 @@ class LLMProcessor:
                 return result.get('response', '').strip()
         except Exception as e:
             print(f"Error calling Ollama: {e}")
+            self._next_availability_check = 0.0  # It may be gone, so look before the next call
         
         return None
     

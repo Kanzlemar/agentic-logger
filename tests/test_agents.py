@@ -859,8 +859,27 @@ def test_missing_summaries_are_queued_once_ollama_is_there(app, orchestrator, mo
     assert orchestrator.queue_missing_summaries() >= 1
     queued = [orchestrator.analysis_queue.get() for _ in range(orchestrator.analysis_queue.qsize())]
     assert event_id in queued and old_id not in queued
-    # A summary that fails again is not retried forever
+    # Not queued again while they are being analysed
     assert orchestrator.queue_missing_summaries() == 0
+    for _ in queued:
+        orchestrator.analysis_queue.task_done()
+
+    def ollama(available):
+        monkeypatch.setattr(type(orchestrator.llm_processor), 'available', available)
+        orchestrator.analyse_clipboard_event(event_id)
+        monkeypatch.setattr(type(orchestrator.llm_processor), 'available', True)
+        orchestrator.queue_missing_summaries()
+        found = [orchestrator.analysis_queue.get() for _ in range(orchestrator.analysis_queue.qsize())]
+        for _ in found:
+            orchestrator.analysis_queue.task_done()
+        return event_id in found
+
+    monkeypatch.setattr(orchestrator.llm_processor, '_call_ollama', lambda *a, **k: None)
+    monkeypatch.setattr(orchestrator.llm_processor, 'generate_embedding', lambda text: None)
+    # Ollama gone halfway through the queue: tried again once it is back
+    assert ollama(available=False)
+    # A summary that fails with Ollama there is not retried forever
+    assert not ollama(available=True)
 
     with app.app_context():
         for saved in (event_id, old_id):
