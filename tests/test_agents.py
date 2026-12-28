@@ -1053,3 +1053,23 @@ def test_cleanup_leaves_an_image_alone_while_its_event_is_saved(app, orchestrato
         from models_extended import ClipboardEvent
         db.session.delete(ClipboardEvent.query.filter_by(raw_content='againword').one())
         db.session.commit()
+
+
+@pytest.mark.parametrize('answer, tags', [
+    ('["flight", "schedule"]', ['flight', 'schedule']),
+    (r'[\"flight\", \"schedule\"]', ['flight', 'schedule']),  # As qwen3.5 answers now and then
+    ('```json\n["flight",\n "schedule"]\n```', ['flight', 'schedule']),
+    ('Tags: [flight, schedule]', ['flight', 'schedule']),
+    ('flight, schedule', ['flight', 'schedule']),
+    ('["C#", "Terminänderung", "会议"]', ['C#', 'Terminänderung', '会议']),
+    ('[{"tag": "flight"}, 3, null, "schedule"]', ['schedule']),  # The dashboard can only show text
+    ('[]', []),
+    ('I cannot find any tags because this text has no content to speak of.', []),
+])
+def test_tags_are_clean_however_the_model_writes_them(monkeypatch, answer, tags):
+    from agents.llm_processor import LLMProcessor
+
+    processor = LLMProcessor()
+    monkeypatch.setattr(LLMProcessor, 'available', True)
+    monkeypatch.setattr(processor, '_call_ollama', lambda *a, **k: answer)
+    assert processor.extract_tags('text') == tags

@@ -125,18 +125,17 @@ Respond ONLY with a JSON array of tags:
 ["tag1", "tag2", "tag3"]"""
         
         result = self._call_ollama(prompt, temperature=0.3)
-        
-        if result:
-            try:
-                tags = json.loads(result)
-                if isinstance(tags, list):
-                    return tags
-            except (json.JSONDecodeError, ValueError):
-                pass
-            return [tag.strip() for tag in result.split(',')[:5]]
-        
-        return None
-    
+        if not result:
+            return None
+        # Small models sometimes escape the quotes or put a code fence around the list
+        array = re.search(r'\[.*\]', result.replace('\\"', '"'), re.DOTALL)
+        try:
+            tags = json.loads(array.group()) if array else result.split(',')
+        except ValueError:
+            tags = array.group().split(',')
+        tags = [tag.strip(' \n[]"\'`') for tag in tags if isinstance(tag, str)]
+        return [tag for tag in tags if 0 < len(tag) < 40][:5]
+
     def process_text_event(self, content: str, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Process a clipboard text event"""
         result = {
