@@ -26,6 +26,8 @@ git clone https://github.com/jayhemnani9910/agentic-logger && cd agentic-logger 
 
 The dashboard is now at <http://localhost:3000>.
 
+To update later, run `git pull && ./setup.sh`. The pull alone is not enough: the containers have to be rebuilt too.
+
 ## Start capturing
 
 Capture runs on your machine, outside Docker, so it can see your desktop. Needs [uv](https://docs.astral.sh/uv/) or Python 3.11.
@@ -53,7 +55,7 @@ Everything else works without it. Copies saved while Ollama was off get their su
 | What | How | Needs on Linux |
 |---|---|---|
 | Clipboard text | Checked once a second | `xclip`, or `wl-clipboard` on Wayland-only sessions |
-| Copied images | Text read with OCR, image kept on disk | `tesseract-ocr` |
+| Copied images | Text read with OCR, image kept on disk and shown in the dashboard | `tesseract-ocr` |
 | Active window on X11 | Checked every 5 seconds | `xdotool` |
 | Active window on GNOME Wayland | Checked every 5 seconds | The [Window Calls](https://extensions.gnome.org/) GNOME extension |
 | Shell commands | New lines in your bash or zsh history | Nothing extra |
@@ -130,6 +132,7 @@ Copy `.env.example` to `.env` to change a setting. All are optional.
 |---|---|
 | `GET /api/clipboard`, `/api/activity`, `/api/commands` | List captured events |
 | `GET /api/clipboard/<id>/details` (also `activity`, `commands`) | One event in full |
+| `GET /api/clipboard/<id>/image` | The copied image |
 | `POST /api/search` | Search everything captured |
 | `POST /api/search/semantic`, `/api/search/keywords` | Search the clipboard |
 | `GET /api/timeline?at=<time>&minutes=10` | Everything around one moment |

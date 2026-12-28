@@ -560,3 +560,26 @@ def test_timeline_shows_every_kind_around_a_moment(app, client):
     assert shown('at=2020-05-01T14:05:00%2B02:00&minutes=3') == ['the error', 'the fix']
     assert shown('at=2020-05-01T12:05:00Z&limit=1') == ['Docs', 'the error']
     assert client.get('/api/timeline?at=nonsense').status_code == 400
+
+
+def test_copied_image_is_served_only_from_the_image_folder(app, client, tmp_path, monkeypatch):
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    images = tmp_path / 'images'
+    images.mkdir()
+    (images / 'a.png').write_bytes(b'png')
+    (tmp_path / 'secret.png').write_bytes(b'secret')
+    monkeypatch.setattr('agents.ocr_agent.IMAGE_DIR', str(images))
+    # Saved with the path on the host, read from the folder's path in the container
+    rows = [ClipboardEvent(raw_content='', image_path=path) for path in
+            ('/home/me/images/a.png', str(tmp_path / 'secret.png'), str(images / '..'), None)]
+    with app.app_context():
+        db.session.add_all(rows)
+        db.session.commit()
+        ids = [row.id for row in rows]
+
+    responses = [client.get(f'/api/clipboard/{event_id}/image') for event_id in ids + [999999]]
+    assert [response.status_code for response in responses] == [200, 404, 404, 404, 404]
+    assert responses[0].data == b'png'
+    assert responses[0].headers['Cross-Origin-Resource-Policy'] == 'same-origin'

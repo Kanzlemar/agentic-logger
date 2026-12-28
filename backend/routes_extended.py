@@ -9,12 +9,15 @@ Provides REST endpoints for:
 - System statistics
 """
 
-from flask import request, jsonify
+from flask import request, jsonify, send_file
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, NamedTuple
 from sqlalchemy import and_, cast, func, desc, or_
 from sqlalchemy.dialects.postgresql import JSONB
 import json
+import os
+
+from agents import ocr_agent
 
 try:
     from models_extended import (
@@ -657,6 +660,24 @@ def register_extended_routes(app):
             return jsonify({'success': False, 'error': str(e)}), 500
     
     
+    @app.route('/api/clipboard/<int:event_id>/image', methods=['GET'])
+    def get_clipboard_image(event_id):
+        """The copied image of a clipboard event."""
+        try:
+            event = db.session.get(ClipboardEvent, event_id)
+            # Only the file name: the folder has another path inside Docker than on the machine that saved it
+            path = os.path.join(ocr_agent.IMAGE_DIR, os.path.basename(event.image_path)) if event and event.image_path else ''
+            if not os.path.isfile(path):
+                return jsonify({'success': False, 'error': 'Image not found'}), 404
+            response = send_file(path, mimetype='image/png')
+            # Otherwise any web page could show it in an <img>
+            response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+            response.headers['X-Content-Type-Options'] = 'nosniff'
+            return response
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+
     @app.route('/api/ocr/<int:clipboard_id>', methods=['GET'])
     def get_ocr_results(clipboard_id):
         """Get OCR results for a specific clipboard event."""

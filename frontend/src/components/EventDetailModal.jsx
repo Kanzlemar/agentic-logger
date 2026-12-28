@@ -40,10 +40,36 @@ const SystemState = ({ state = {} }) => {
   );
 };
 
+// Fetched like the rest of the API, because the image itself refuses to load from other origins
+const CopiedImage = ({ eventId }) => {
+  const [url, setUrl] = useState(null);
+  const [missing, setMissing] = useState(false);
+
+  useEffect(() => {
+    let objectUrl;
+    let closed = false;
+    axios.get(`${apiUrl}/api/clipboard/${eventId}/image`, { responseType: 'blob' })
+      .then(({ data }) => {
+        if (closed) return;
+        objectUrl = URL.createObjectURL(data);
+        setUrl(objectUrl);
+      })
+      .catch(() => setMissing(true));
+    return () => {
+      closed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [eventId]);
+
+  if (missing) return <p>🖼️ The image file is no longer there</p>;
+  return url && <img className="copied-image" src={url} alt="Copied to the clipboard" />;
+};
+
 const ClipboardOverview = ({ data }) => {
   const { basic, raw_data: raw, content_analysis: analysis, activity_context: context } = data;
   return (
     <>
+      {basic.has_image && <CopiedImage eventId={data.id} />}
       <div className="raw-content-display">
         <pre>{raw.content || (basic.has_image ? 'No text found in this image' : 'No content')}</pre>
       </div>

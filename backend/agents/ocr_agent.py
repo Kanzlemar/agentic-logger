@@ -12,7 +12,7 @@ from typing import Optional, Dict, Any
 
 SENSITIVE_PLACEHOLDER = "[SENSITIVE_CONTENT_FILTERED]"
 
-IMAGE_DIR = os.path.expanduser(os.getenv('IMAGE_DIR', '~/.local/share/agentic_logger/images'))
+IMAGE_DIR = os.path.expanduser(os.getenv('IMAGE_DIR') or '~/.local/share/agentic_logger/images')
 
 # Window fields that go through the filter, as the copied text does
 WINDOW_FIELDS = ('window_title', 'application', 'url')
