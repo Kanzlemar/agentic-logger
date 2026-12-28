@@ -59,6 +59,12 @@ if [ "$HEALTH" != healthy ]; then
 fi
 echo "✅ Services started. The dashboard takes up to a minute more the first time."
 
+# After an update, a running capture still has the old code
+if [ -f "$HOME/.config/systemd/user/agentic-logger.service" ]; then
+    "${AS_USER[@]}" env XDG_RUNTIME_DIR="/run/user/$(id -u "${SUDO_USER:-$USER}")" \
+        systemctl --user try-restart agentic-logger.service || true
+fi
+
 echo ""
 echo "════════════════════════════════════════"
 echo "✅ Setup Complete!"
@@ -71,5 +77,5 @@ echo "  PostgreSQL:    localhost:5432"
 echo ""
 echo "Next steps:"
 echo "  1. Visit: http://localhost:3000"
-echo "  2. Start capturing: ./capture.sh"
+echo "  2. Start capturing: ./capture.sh (stop it first if it was running, so it uses the new code)"
 echo ""
