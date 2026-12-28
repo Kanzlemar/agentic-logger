@@ -1,0 +1,108 @@
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), '..')
+sys.path.insert(0, ROOT)
+
+import mcp_server  # noqa: E402
+
+
+@pytest.fixture
+def history(app, client, monkeypatch, tmp_path):
+    """The MCP tools talking to the test API, with one event of each kind from a minute ago"""
+    from extensions import db
+    from models_extended import ActivityEvent, ClipboardEvent, CommandEvent
+
+    def call_api(path, body=None, **params):
+        response = client.post(path, json=body) if body else client.get(path, query_string=params)
+        assert response.status_code == 200
+        return response.get_json()
+
+    monkeypatch.setattr(mcp_server, 'call_api', call_api)
+    monkeypatch.setattr(mcp_server, 'LOG_FILE', str(tmp_path / 'log' / 'mcp.log'))
+    monkeypatch.delenv('MCP_SHARE', raising=False)
+    when = datetime.utcnow() - timedelta(minutes=1)
+    rows = [CommandEvent(command='mcpword deploy', working_directory='/repo', exit_code=1, timestamp=when),
+            CommandEvent(command='mcpword --password hunter2', timestamp=when),  # saved before the filter knew it
+            CommandEvent(command='mcpword long ago', timestamp=when - timedelta(days=45)),
+            ClipboardEvent(raw_content='mcpword \x1b[31mred\x1b[0m hid\u200bden' + 'x' * 900, timestamp=when),
+            ActivityEvent(window_title='mcpword window', application='Firefox', timestamp=when)]
+    with app.app_context():
+        db.session.add_all(rows)
+        db.session.commit()
+        yield when
+        for row in rows:
+            db.session.delete(row)
+        db.session.commit()
+
+
+def test_mcp_shares_only_commands_by_default(history, tmp_path):
+    reply = mcp_server.search_history('mcpword', days=999)
+
+    assert sorted(event['text'] for event in reply['events']) == ['[SENSITIVE_CONTENT_FILTERED]', 'mcpword deploy']
+    assert {'folder': '/repo', 'exit_code': 1}.items() <= next(e for e in reply['events'] if 'deploy' in e['text']).items()
+    log = tmp_path / 'log' / 'mcp.log'
+    assert json.loads(log.read_text())['events'] == 2
+    assert log.stat().st_mode & 0o777 == 0o600
+
+
+def test_mcp_shares_more_when_asked_and_cleans_it(history, monkeypatch):
+    monkeypatch.setenv('MCP_SHARE', 'clipboard, windows')
+    reply = mcp_server.history_around(history.isoformat() + 'Z')
+
+    ours = {event['kind']: event for event in reply['events'] if 'mcpword' in event['text']}
+    assert set(ours) == {'clipboard', 'windows'} and not [e for e in reply['events'] if e['kind'] == 'commands']
+    assert ours['clipboard']['text'].startswith('mcpword red hidden') and len(ours['clipboard']['text']) == 501
+
+
+def test_mcp_shares_nothing_for_unknown_kinds(history, monkeypatch):
+    monkeypatch.setenv('MCP_SHARE', 'everything')
+    assert mcp_server.search_history('mcpword')['events'] == []
+    assert mcp_server.history_around(history.isoformat())['events'] == []
+
+
+def test_mcp_refuses_old_or_odd_times():
+    for time in ('last week', (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()):
+        with pytest.raises(RuntimeError):
+            mcp_server.history_around(time)
+
+
+def test_mcp_replies_stay_small(monkeypatch):
+    item = {'type': 'command', 'timestamp': 'now', 'text': 'x y' * 1000, 'folder': None, 'exit_code': 0}
+    assert len(json.dumps(mcp_server.as_reply([item] * 100, 20))) < mcp_server.MAX_REPLY + 200
+
+
+def test_mcp_speaks_the_protocol(tmp_path):
+    python = os.path.join(ROOT, '.venv-mcp/bin/python')
+    if not os.path.exists(python):
+        pytest.skip('run ./mcp.sh --install first')
+    messages = [
+        {'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                                                     'clientInfo': {'name': 'test', 'version': '1'}}},
+        {'method': 'notifications/initialized'},
+        {'id': 2, 'method': 'tools/list'},
+        {'id': 3, 'method': 'tools/call', 'params': {'name': 'search_history', 'arguments': {'query': 'a'}}},
+    ]
+    env = {'HOME': str(tmp_path), 'PATH': os.environ['PATH'], 'AGENTIC_LOGGER_API': 'http://127.0.0.1:1'}
+    server = subprocess.Popen([python, os.path.join(ROOT, 'mcp_server.py')], env=env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert server.stdin and server.stdout
+    answers = {}
+    try:
+        for message in messages:
+            server.stdin.write(json.dumps({'jsonrpc': '2.0', **message}) + '\n')
+            server.stdin.flush()
+            if 'id' in message:
+                answers[message['id']] = json.loads(server.stdout.readline())['result']
+    finally:
+        server.kill()
+
+    tools = answers[2]['tools']
+    assert [tool['name'] for tool in tools] == ['search_history', 'history_around']
+    assert all(tool['annotations']['readOnlyHint'] for tool in tools)
+    assert answers[3]['isError'] and 'not running' in answers[3]['content'][0]['text']

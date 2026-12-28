@@ -82,6 +82,8 @@ def _clipboard_item(e):
         'timestamp': utc_iso(e.timestamp),
         'title': f"{e.content_type}: {e.source_app or 'Unknown'}",
         'summary': e.processed_summary or (e.raw_content or '')[:100],
+        'text': (e.raw_content or '')[:1000],
+        'app': e.source_app,
         'tags': e.tags.split(',') if e.tags else [],
     }
 
@@ -93,6 +95,8 @@ def _activity_item(e):
         'timestamp': utc_iso(e.timestamp),
         'title': e.application,
         'summary': e.window_title,
+        'text': e.window_title,
+        'app': e.application,
         'tags': [],
     }
 
@@ -104,6 +108,9 @@ def _command_item(e):
         'timestamp': utc_iso(e.timestamp),
         'title': e.working_directory or 'Shell Command',
         'summary': e.command,
+        'text': e.command,
+        'folder': e.working_directory,
+        'exit_code': e.exit_code,
         'tags': [f"exit:{e.exit_code}"] if e.exit_code is not None else [],
     }
 
@@ -438,9 +445,12 @@ def register_extended_routes(app):
                 at = at.astimezone(timezone.utc).replace(tzinfo=None)
             window = timedelta(minutes=query_number('minutes', 10, low=1, high=24 * 60))
             limit = query_number('limit', 100, low=1)
+            types = request.args.get('types')
 
             items = []
             for kind in KINDS:
+                if types is not None and kind.name not in types.split(','):
+                    continue
                 column = kind.model.timestamp
                 # The nearest on each side, so a busy stretch before the moment cannot push out what came after
                 for side, order in (((column >= at - window) & (column < at), column.desc()),

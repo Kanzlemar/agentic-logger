@@ -16,6 +16,7 @@ eggs/
 
 # Virtual environments
 .venv/
+.venv-mcp/
 venv/
 ENV/
 env/

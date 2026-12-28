@@ -103,12 +103,16 @@ Open any event and choose **Around this moment** to see what you copied, looked 
 > [!WARNING]
 > This tool records what you copy and the commands you run, and stores them unencrypted in a local database. Only run it on a machine you trust.
 
-- Nothing leaves your machine. Summaries use your local Ollama, and embeddings run locally after a one-time model download.
+- Nothing leaves your machine, unless you let an agent search it (see [docs/mcp.md](docs/mcp.md)). Summaries use your local Ollama, and embeddings run locally after a one-time model download.
 - Text that looks like a credential, such as `password=...`, API tokens and private keys, is replaced with a placeholder before saving. The filter works on patterns, so a bare password is **not** caught by it. Copies that a password manager marks as secret (KeePassXC, Bitwarden and others do) are skipped on Linux.
 - Nothing is saved from private browser windows, or from any window with a word from `EXCLUDE_WINDOWS` in its title or app name. This goes by the active window, so it needs window tracking to work on your desktop.
 - Delete any event from its detail view. Its image file is removed by the capture process within a minute.
 - After the filter learns a new pattern, `./scrub.sh` lists saved events it would now catch, and `./scrub.sh --apply` replaces them, with their summaries, embeddings and images.
 - All ports are published on `127.0.0.1` only, and the API answers only to `localhost` and `127.0.0.1`, so a web page cannot reach it through DNS rebinding. The API has no login, so do not expose it to a network.
+
+## Let an agent search it
+
+An agent such as Claude Code can look up past commands by itself over MCP, read-only. It is off until you add it, and what the agent reads goes to its model: see [docs/mcp.md](docs/mcp.md).
 
 ## Backup
 
