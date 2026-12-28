@@ -110,6 +110,10 @@ Open any event and choose **Around this moment** to see what you copied, looked 
 - After the filter learns a new pattern, `./scrub.sh` lists saved events it would now catch, and `./scrub.sh --apply` replaces them, with their summaries, embeddings and images.
 - All ports are published on `127.0.0.1` only, and the API answers only to `localhost` and `127.0.0.1`, so a web page cannot reach it through DNS rebinding. The API has no login, so do not expose it to a network.
 
+## Backup
+
+`./backup.sh` saves the whole history, images included, to one file, and `./backup.sh restore <file>` puts it back. The file is not encrypted.
+
 ## Configuration
 
 Copy `.env.example` to `.env` to change a setting. All are optional.

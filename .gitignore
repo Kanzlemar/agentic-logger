@@ -87,3 +87,6 @@ Thumbs.db
 graphify-out/
 .audit/
 .proj/
+
+# ./backup.sh
+agentic-logger-*.tar.gz
