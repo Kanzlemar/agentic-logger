@@ -1,4 +1,5 @@
 import os
+import shutil
 import time
 
 import pytest
@@ -593,3 +594,67 @@ def test_a_restart_does_not_save_the_same_copy_again(monkeypatch):
     watcher._skip_current_copy()
     watcher._check_clipboard()
     assert saved == []
+
+
+def run_shell(tmp_path, shell, typed):
+    """Type lines into an interactive shell that loads shell-hook.sh, with a HOME of its own"""
+    import subprocess
+    if not shutil.which(shell) or not shutil.which('script'):
+        pytest.skip(f'{shell} or script is not installed')
+    rc = tmp_path / {'bash': '.bashrc', 'zsh': '.zshrc'}[shell]
+    rc.write_text(f'PS1="> "; source {os.path.dirname(os.path.dirname(__file__))}/shell-hook.sh\n'
+                  f'HISTFILE={tmp_path}/.{shell}_history; HISTSIZE=100; SAVEHIST=100\n')
+    env = {'HOME': str(tmp_path), 'PATH': os.environ['PATH'], 'TERM': 'dumb', 'LANG': 'C.UTF-8'}
+    subprocess.run(['script', '-qec', f'{shell} -i', '/dev/null'], input=typed.encode(), env=env, cwd=tmp_path,
+                   capture_output=True, timeout=30)
+
+
+@pytest.fixture
+def hooked(tmp_path):
+    """A command logger reading what the hook writes in this HOME"""
+    command_logger = CommandLogger()
+    command_logger.bash_history_file = str(tmp_path / '.bash_history')
+    command_logger.zsh_history_file = str(tmp_path / '.zsh_history')
+    command_logger.hook_dir = str(tmp_path / '.local/share/agentic_logger/shell')
+    command_logger.monitor_commands(check_interval=3600)
+    yield command_logger
+    command_logger.stop()
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+def test_shell_hook_saves_exit_code_folder_and_duration(hooked, tmp_path, shell):
+    run_shell(tmp_path, shell, 'mkdir sub\ncd sub\nsleep 0.3\n\nls /nope\necho "à\nb"\nexit\n')
+
+    commands = hooked.read_new_commands()
+
+    assert [c['command'] for c in commands] == ['mkdir sub', 'cd sub', 'sleep 0.3', 'ls /nope', 'echo "à\nb"']
+    assert [c['exit_code'] == 0 for c in commands] == [True, True, True, False, True]
+    assert [c['cwd'] for c in commands] == [str(tmp_path)] * 2 + [str(tmp_path / 'sub')] * 3
+    assert 300 <= commands[2]['duration'] < 3000
+    assert os.listdir(hooked.hook_dir) and not [f for f in os.listdir(hooked.hook_dir) if 'commands' in f]
+    # The same commands are in the shell's own history, and are not reported again
+    assert hooked.read_new_commands() == []
+
+
+def test_shell_hook_writes_nothing_while_paused_or_off(hooked, tmp_path):
+    paused = tmp_path / '.local/share/agentic_logger/paused'
+    paused.touch()
+    run_shell(tmp_path, 'bash', 'echo paused\nexit\n')
+    paused.unlink()
+    hooked.stop()
+    run_shell(tmp_path, 'bash', 'echo off\nexit\n')
+    assert os.listdir(hooked.hook_dir) == []
+
+
+def test_history_is_read_again_once_the_hook_is_gone(hooked, tmp_path):
+    marker = tmp_path / '.local/share/agentic_logger/shell/bash.hook'
+    marker.touch()
+    history = tmp_path / '.bash_history'
+    history.write_text('covered by the hook\n')
+    assert hooked.read_new_commands() == []
+
+    two_days_ago = time.time() - 2 * 24 * 3600
+    os.utime(marker, (two_days_ago, two_days_ago))
+    with open(history, 'a') as f:
+        f.write('from history\n')
+    assert [c['command'] for c in hooked.read_new_commands()] == ['from history']

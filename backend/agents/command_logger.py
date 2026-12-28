@@ -1,15 +1,25 @@
 """
 Command Logger Agent - Track shell commands executed
 """
+import getpass
+import glob
 import os
 import re
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 BASH_TIMESTAMP = re.compile(r'#(\d+)')
 ZSH_ENTRY = re.compile(r': (\d+):\d+;(.*)', re.DOTALL)
 
+
+# Where shell-hook.sh leaves commands with their exit code, folder and duration
+HOOK_DIR = os.path.expanduser('~/.local/share/agentic_logger/shell')
+HOOK_FIELDS = 6
+
+# A shell whose history grows this long after its hook last ran has no hook any more
+HOOK_EXPIRES_SECONDS = 24 * 3600
 
 # About five minutes of checks, so a short database outage loses nothing
 MAX_DELIVERY_TRIES = 60
@@ -35,10 +45,12 @@ class CommandLogger:
         """Initialize command logger"""
         self.bash_history_file = os.path.expanduser('~/.bash_history')
         self.zsh_history_file = os.path.expanduser('~/.zsh_history')
+        self.hook_dir = HOOK_DIR
         self.positions: Dict[str, int] = {}
         # Read from history but not saved yet
         self.pending: list[Dict[str, Any]] = []
         self.active_history = None
+        self.user = getpass.getuser()
         self._stop_event = threading.Event()
 
     def _history_files(self) -> list[tuple[str, Any]]:
@@ -75,6 +87,42 @@ class CommandLogger:
         if path == self.zsh_history_file:
             data = _unmetafy(data)
         return data.decode('utf-8', errors='ignore').replace('\x00', '').rstrip('\n').split('\n')
+
+    def _hook_covers(self, shell: str, path: str) -> bool:
+        """Whether shell-hook.sh already reports this shell's commands, so its history would save them twice"""
+        try:
+            return os.path.getmtime(path) - os.path.getmtime(
+                os.path.join(self.hook_dir, f'{shell}.hook')) < HOOK_EXPIRES_SECONDS
+        except OSError:
+            return False
+
+    def _read_hooked_commands(self) -> list[Dict[str, Any]]:
+        """Take the commands shell-hook.sh wrote since the last read"""
+        taken = []
+        for path in glob.glob(os.path.join(glob.escape(self.hook_dir), '*.commands')):
+            os.replace(path, f'{path}.taken')
+            taken.append(f'{path}.taken')
+        if taken:
+            time.sleep(0.05)  # A shell that opened its file just before the rename is still writing to it
+
+        commands = []
+        # Also files left by a run that stopped between taking and reading them
+        for path in glob.glob(os.path.join(glob.escape(self.hook_dir), '*.taken')):
+            with open(path, 'rb') as f:
+                fields = f.read().decode('utf-8', errors='replace').split('\0')[:-1]
+            for i in range(0, len(fields) - HOOK_FIELDS + 1, HOOK_FIELDS):
+                shell, start, duration, exit_code, cwd, command = fields[i:i + HOOK_FIELDS]
+                if command.strip():
+                    commands.append({
+                        'command': command.strip(),
+                        'shell': shell,
+                        'timestamp': _utc_from_epoch(start[:-3]),
+                        'duration': int(duration),
+                        'exit_code': int(exit_code),
+                        'cwd': cwd[:500],
+                    })
+            os.remove(path)
+        return sorted(commands, key=lambda command: command['timestamp'])
 
     def _parse_bash_history(self, lines: list[str]) -> list[Dict[str, Any]]:
         """Parse bash history lines, with '#<epoch>' lines when HISTTIMEFORMAT is set"""
@@ -124,11 +172,20 @@ class CommandLogger:
     def read_new_commands(self) -> list[Dict[str, Any]]:
         """Commands added to any history file since the last read, oldest first per file"""
         commands = []
+        try:
+            commands.extend(self._read_hooked_commands())
+        except (OSError, ValueError) as e:
+            print(f"Error reading commands from shell-hook.sh: {e}")
         for path, parse in self._history_files():
             try:
-                commands.extend(parse(self._read_new_lines(path)))
+                lines = self._read_new_lines(path)
+                shell = 'zsh' if path == self.zsh_history_file else 'bash'
+                if lines and not self._hook_covers(shell, path):
+                    commands.extend(parse(lines))
             except OSError as e:
                 print(f"Error reading command history {path}: {e}")
+        for command in commands:
+            command['user'] = self.user
         self.active_history = self._get_active_shell_history()
         return commands
 
@@ -166,6 +223,10 @@ class CommandLogger:
     def monitor_commands(self, on_command_callback=None, check_interval: int = 5):
         """Log every command written to the history after this call"""
         self._stop_event.clear()
+        # The hook writes only while this file exists
+        os.makedirs(self.hook_dir, mode=0o700, exist_ok=True)
+        os.chmod(self.hook_dir, 0o700)
+        open(os.path.join(self.hook_dir, 'on'), 'w').close()
         self.positions = {path: os.path.getsize(path) for path, _ in self._history_files()}
         self.active_history = self._get_active_shell_history()
 
@@ -184,6 +245,8 @@ class CommandLogger:
     def stop(self):
         """Stop monitoring commands"""
         self._stop_event.set()
+        if os.path.exists(on := os.path.join(self.hook_dir, 'on')):
+            os.remove(on)
 
 
 if __name__ == '__main__':

@@ -56,7 +56,15 @@ Everything else works without it.
 | Active window on GNOME Wayland | Checked every 5 seconds | The [Window Calls](https://extensions.gnome.org/) GNOME extension |
 | Shell commands | New lines in your bash or zsh history | Nothing extra |
 
-Exit codes show as unknown, because shell history does not record them.
+Shell history does not record exit codes, folders or durations. To save those too, load the optional hook at the end of `~/.bashrc` (bash 5 or newer) or `~/.zshrc`, and open a new terminal:
+
+```bash
+source /path/to/agentic-logger/shell-hook.sh
+```
+
+The hook also saves every command right away. Commands that start with a space, or run while capture is paused, are never written.
+
+Without the hook, exit codes show as unknown.
 Bash writes history only when a shell exits, so commands show up late. To save each command right away, add this to `~/.bashrc`:
 
 ```bash

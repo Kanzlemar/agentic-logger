@@ -22,4 +22,5 @@ def no_real_desktop(monkeypatch, tmp_path):
     """Keep every test away from the real clipboard, display and pause file"""
     for name in ('DISPLAY', 'WAYLAND_DISPLAY'):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr('agents.command_logger.HOOK_DIR', str(tmp_path / 'shell'))
     monkeypatch.setattr('agents.orchestrator.PAUSE_FILE', str(tmp_path / 'paused'))
