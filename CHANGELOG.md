@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-After updating, rebuild the containers with `docker compose up -d --build`; the backend image needs the new packages.
+After updating, run `./setup.sh` again: the containers have to be rebuilt.
 
 ### Added
 
@@ -15,6 +15,14 @@ After updating, rebuild the containers with `docker compose up -d --build`; the 
 - `./scrub.sh` to run the credential filter over events saved before.
 - Copies that a password manager marks as secret are skipped.
 - Load more under full event lists, and search results open their details.
+- Copy buttons, list filters, a 10 second refresh and an All time range in the dashboard.
+- Copied images are shown in the dashboard.
+- **Around this moment**: what was copied, opened and run in the minutes around an event (`GET /api/timeline`).
+- `shell-hook.sh`, optional: saves the exit code, folder and duration of commands.
+- `EXCLUDE_WINDOWS`, and private browser windows are skipped.
+- `./capture.sh autostart on`: capture starts at login. Only one capture can run at a time.
+- `./backup.sh` and `./backup.sh restore <file>`.
+- `./mcp.sh`: lets an agent search the history, read-only and commands only by default. See `docs/mcp.md`.
 
 ### Changed
 
@@ -27,6 +35,8 @@ After updating, rebuild the containers with `docker compose up -d --build`; the 
 - Ollama answers without its thinking step, so summaries take seconds, not minutes.
 - The dashboard builds with Vite instead of Create React App.
 - The redis container is gone; nothing used it.
+- The API container no longer runs as root.
+- `setup.sh` waits for the API and fails when it does not start.
 
 ### Fixed
 
@@ -37,6 +47,11 @@ After updating, rebuild the containers with `docker compose up -d --build`; the 
 - Filtered credentials were labelled as JSON.
 - Times were sent without a time zone.
 - Shell history: bash and zsh side by side, multi-line zsh commands, and history files that shrink.
+- Many more kinds of credentials are filtered: provider keys, card numbers, commands split over lines.
+- Copies with odd bytes were lost, and non-ASCII zsh commands were garbled.
+- Commands were missed after the shell rewrote a full history file.
+- Copies made while Ollama was off never got a summary.
+- Odd API input gave a server error instead of a clear message.
 - Event counts on agent sessions.
 
 ## [0.1.0] - 2026-11-09
