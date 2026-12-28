@@ -106,3 +106,28 @@ def test_mcp_speaks_the_protocol(tmp_path):
     assert [tool['name'] for tool in tools] == ['search_history', 'history_around']
     assert all(tool['annotations']['readOnlyHint'] for tool in tools)
     assert answers[3]['isError'] and 'not running' in answers[3]['content'][0]['text']
+
+
+def test_mcp_history_around_fills_the_places_asked_for(app, client, monkeypatch):
+    from datetime import datetime, timedelta
+    from extensions import db
+    from models_extended import CommandEvent
+
+    monkeypatch.setattr(mcp_server, 'call_api', lambda path, **params: client.get(path, query_string=params).get_json())
+    monkeypatch.setattr(mcp_server, 'log_call', lambda *a: None)
+    now = datetime.utcnow() - timedelta(days=3)  # No other test saves anything there
+    with app.app_context():
+        saved = [CommandEvent(command=f'around {i}', timestamp=now - timedelta(seconds=60 - i)) for i in range(20)]
+        db.session.add_all(saved)
+        db.session.commit()
+        ids = [event.id for event in saved]
+    asked = {(limit, back): [event['text'] for event in mcp_server.history_around(
+        (now - timedelta(seconds=back)).isoformat() + 'Z', minutes=1, limit=limit)['events']]
+        for limit, back in ((20, 0), (5, 0), (1, 0), (6, 50))}
+    with app.app_context():
+        CommandEvent.query.filter(CommandEvent.id.in_(ids)).delete()
+        db.session.commit()
+    assert asked[20, 0] == [f'around {i}' for i in range(20)]
+    assert asked[5, 0] == [f'around {i}' for i in range(15, 20)]
+    assert asked[1, 0] == ['around 19']
+    assert asked[6, 50] == [f'around {i}' for i in range(7, 13)]
