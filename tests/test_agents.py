@@ -345,6 +345,26 @@ def test_copies_marked_by_a_password_manager_are_skipped(monkeypatch):
     assert saved == []
 
 
+def test_a_password_copied_during_a_check_is_skipped(monkeypatch):
+    import subprocess
+    from agents.clipboard_watcher import ClipboardWatcher
+
+    # The formats of the old copy are listed, then a password manager copies, then the content is read
+    formats = iter(['UTF8_STRING\n', 'UTF8_STRING\nx-kde-passwordManagerHint\n'])
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, next(formats) if 'TARGETS' in command else 'hunter2', '')
+
+    saved = []
+    watcher = ClipboardWatcher(on_change_callback=saved.append)
+    watcher.platform = 'xclip'
+    monkeypatch.setattr(subprocess, 'run', fake_run)
+
+    watcher._check_clipboard()
+
+    assert saved == []
+
+
 def test_analysis_is_not_written_over_a_scrubbed_copy(app, orchestrator, monkeypatch):
     from extensions import db
     from models_extended import ClipboardEvent

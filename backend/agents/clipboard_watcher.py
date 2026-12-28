@@ -108,40 +108,48 @@ class ClipboardWatcher:
             # Without the formats the password hint cannot be checked, so skip this check
             if targets is None or PASSWORD_HINT in targets:
                 return None
-            image = self._read_clipboard_image(targets)
-            if image:
+            content = self._read_clipboard(targets)
+            # Something else was copied in between, maybe a password. The next check gets it
+            if content and self._list_targets() != targets:
+                return None
+            return content
+        except Exception as e:
+            print(f"Error reading clipboard: {e}")
+            return None
+
+    def _read_clipboard(self, targets: list) -> Optional[Dict[str, Any]]:
+        """The current copy: its image, or its text"""
+        image = self._read_clipboard_image(targets)
+        if image:
+            return {
+                'type': 'image',
+                'content': image,
+                'timestamp': datetime.utcnow()
+            }
+
+        if self.platform in READ_TEXT:
+            # Copies are not always valid UTF-8; keep the readable part rather than lose the copy
+            result = subprocess.run(READ_TEXT[self.platform], capture_output=True, timeout=2,
+                                    encoding='utf-8', errors='replace')
+            if result.returncode == 0:
                 return {
-                    'type': 'image',
-                    'content': image,
+                    'type': 'text',
+                    'content': result.stdout.replace('\x00', ''),  # PostgreSQL text cannot hold NUL
                     'timestamp': datetime.utcnow()
                 }
 
-            if self.platform in READ_TEXT:
-                # Copies are not always valid UTF-8; keep the readable part rather than lose the copy
-                result = subprocess.run(READ_TEXT[self.platform], capture_output=True, timeout=2,
-                                        encoding='utf-8', errors='replace')
-                if result.returncode == 0:
-                    return {
-                        'type': 'text',
-                        'content': result.stdout.replace('\x00', ''),  # PostgreSQL text cannot hold NUL
-                        'timestamp': datetime.utcnow()
-                    }
+        elif self.platform == 'pyperclip':
+            import pyperclip
+            content = pyperclip.paste()
+            if content:
+                return {
+                    'type': 'text',
+                    'content': content,
+                    'timestamp': datetime.utcnow()
+                }
 
-            elif self.platform == 'pyperclip':
-                import pyperclip
-                content = pyperclip.paste()
-                if content:
-                    return {
-                        'type': 'text',
-                        'content': content,
-                        'timestamp': datetime.utcnow()
-                    }
-        
-        except Exception as e:
-            print(f"Error reading clipboard: {e}")
-        
         return None
-    
+
     @staticmethod
     def _hash(content) -> str:
         return hashlib.md5(content if isinstance(content, bytes) else content.encode()).hexdigest()
