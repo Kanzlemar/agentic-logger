@@ -535,3 +535,28 @@ def test_semantic_search_says_when_the_model_is_missing(client, monkeypatch):
     response = client.post('/api/search/semantic', json={'query': 'budget'})
     assert response.status_code == 503
     assert 'model' in response.get_json()['error']
+
+
+def test_timeline_shows_every_kind_around_a_moment(app, client):
+    from datetime import datetime
+    from extensions import db
+    from models_extended import ActivityEvent, ClipboardEvent, CommandEvent
+
+    def at(minute):
+        return datetime(2020, 5, 1, 12, minute)
+
+    rows = [ActivityEvent(window_title='Docs', application='Firefox', timestamp=at(1)),
+            ClipboardEvent(raw_content='the error', content_type='text', timestamp=at(5)),
+            CommandEvent(command='the fix', working_directory='/repo', exit_code=0, timestamp=at(8)),
+            CommandEvent(command='much later', timestamp=at(40))]
+    with app.app_context():
+        db.session.add_all(rows)
+        db.session.commit()
+
+    def shown(query):
+        return [item['summary'] for item in client.get(f'/api/timeline?{query}').get_json()['data']]
+
+    assert shown('at=2020-05-01T12:05:00Z') == ['Docs', 'the error', 'the fix']
+    assert shown('at=2020-05-01T14:05:00%2B02:00&minutes=3') == ['the error', 'the fix']
+    assert shown('at=2020-05-01T12:05:00Z&limit=1') == ['Docs', 'the error']
+    assert client.get('/api/timeline?at=nonsense').status_code == 400
