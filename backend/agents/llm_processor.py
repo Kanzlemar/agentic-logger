@@ -26,6 +26,7 @@ class LLMProcessor:
         self.ollama_url = ollama_url
         self.embedding_model = None
         self._available = False
+        self._told_missing_model = False
         self._next_availability_check = 0.0
     
     @property
@@ -38,12 +39,21 @@ class LLMProcessor:
         return self._available
     
     def _check_ollama(self) -> bool:
-        """Check if Ollama is running"""
+        """Check if Ollama is running and has the model"""
         try:
             response = requests.get(f"{self.ollama_url}/api/tags", timeout=2)
-            return response.status_code == 200
-        except (requests.RequestException, OSError):
+            if response.status_code != 200:
+                return False
+            models = [model.get('name') for model in response.json().get('models', [])]
+        except (requests.RequestException, OSError, ValueError):
             return False
+        if self.model in models or f'{self.model}:latest' in models:
+            return True
+        if not self._told_missing_model:
+            self._told_missing_model = True
+            print(f"Warning: Ollama does not have the model {self.model}, so there are no summaries. "
+                  f"Run: ollama pull {self.model}")
+        return False
 
     def _call_ollama(self, prompt: str, temperature: float = 0.7) -> Optional[str]:
         """Call Ollama API"""

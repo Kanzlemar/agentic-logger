@@ -658,3 +658,60 @@ def test_history_is_read_again_once_the_hook_is_gone(hooked, tmp_path):
     with open(history, 'a') as f:
         f.write('from history\n')
     assert [c['command'] for c in hooked.read_new_commands()] == ['from history']
+
+
+def test_nothing_is_saved_from_excluded_windows(app, orchestrator, monkeypatch):
+    from datetime import datetime
+    from models_extended import ActivityEvent, ClipboardEvent
+
+    window = {'window_title': 'Bank - Mozilla Firefox Private Browsing', 'application': 'firefox', 'url': None,
+              'timestamp': datetime.utcnow()}
+    monkeypatch.setattr(orchestrator.activity_watcher, 'get_current', lambda: window)
+    orchestrator._on_clipboard_event({'type': 'text', 'content': 'from a private window'})
+    orchestrator._on_clipboard_event({'type': 'image', 'content': b'png'})
+    orchestrator._on_activity_event(window)
+
+    with app.app_context():
+        assert not ClipboardEvent.query.filter_by(raw_content='from a private window').count()
+        assert not ActivityEvent.query.filter(ActivityEvent.window_title.like('Bank%')).count()
+
+
+def test_missing_summaries_are_queued_once_ollama_is_there(app, orchestrator, monkeypatch):
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        event = ClipboardEvent(raw_content='saved while Ollama was off', embedding=[1.0])
+        db.session.add(event)
+        db.session.commit()
+        event_id = event.id
+
+    monkeypatch.setattr(type(orchestrator.llm_processor), 'available', False)
+    assert orchestrator.queue_missing_summaries() == 0
+    monkeypatch.setattr(type(orchestrator.llm_processor), 'available', True)
+    assert orchestrator.queue_missing_summaries() >= 1
+    queued = [orchestrator.analysis_queue.get() for _ in range(orchestrator.analysis_queue.qsize())]
+    assert event_id in queued
+    # A summary that fails again is not retried forever
+    assert orchestrator.queue_missing_summaries() == 0
+
+    with app.app_context():
+        db.session.delete(db.session.get(ClipboardEvent, event_id))
+        db.session.commit()
+
+
+def test_ollama_without_the_model_is_not_available(monkeypatch, capsys):
+    import requests
+    from agents.llm_processor import LLMProcessor
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {'models': [{'name': 'other:1b'}, {'name': 'tagless:latest'}]}
+
+    monkeypatch.setattr(requests, 'get', lambda *args, **kwargs: Response)
+    assert LLMProcessor(model='tagless').available
+    assert not LLMProcessor(model='missing:4b').available
+    assert 'ollama pull missing:4b' in capsys.readouterr().out

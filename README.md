@@ -36,6 +36,8 @@ Capture runs on your machine, outside Docker, so it can see your desktop. Needs 
 
 The first run installs its dependencies, which takes a few minutes. Copy something, run a command, then open the dashboard.
 
+To start capture by itself whenever you log in, run `./capture.sh autostart on` (needs systemd and a desktop that starts `graphical-session.target`, such as GNOME or KDE). `./capture.sh autostart off` undoes it.
+
 To stop saving for a while, for example before typing a password, run `./capture.sh pause`, and `./capture.sh resume` after (it waits a few seconds, so anything copied during the pause stays unsaved). Nothing copied or opened in between is saved, and a pause lasts across restarts. Shell commands are skipped when capture reads them from history, so with bash set up `history -a` as shown below, or commands typed during a pause can be saved when the shell exits later.
 
 For summaries and tags, install [Ollama](https://ollama.com) and pull the default model:
@@ -44,7 +46,7 @@ For summaries and tags, install [Ollama](https://ollama.com) and pull the defaul
 ollama pull qwen3.5:4b
 ```
 
-Everything else works without it.
+Everything else works without it. Copies saved while Ollama was off get their summary later, once it is running.
 
 ## What it captures
 
@@ -97,6 +99,7 @@ Search in two ways from the dashboard. Press Enter to search by meaning, or Shif
 
 - Nothing leaves your machine. Summaries use your local Ollama, and embeddings run locally after a one-time model download.
 - Text that looks like a credential, such as `password=...`, API tokens and private keys, is replaced with a placeholder before saving. The filter works on patterns, so a bare password is **not** caught by it. Copies that a password manager marks as secret (KeePassXC, Bitwarden and others do) are skipped on Linux.
+- Nothing is saved from private browser windows, or from any window with a word from `EXCLUDE_WINDOWS` in its title or app name. This goes by the active window, so it needs window tracking to work on your desktop.
 - Delete any event from its detail view. Its image file is removed by the capture process within a minute.
 - After the filter learns a new pattern, `./scrub.sh` lists saved events it would now catch, and `./scrub.sh --apply` replaces them, with their summaries, embeddings and images.
 - All ports are published on `127.0.0.1` only, and the API answers only to `localhost` and `127.0.0.1`, so a web page cannot reach it through DNS rebinding. The API has no login, so do not expose it to a network.
@@ -114,6 +117,7 @@ Copy `.env.example` to `.env` to change a setting. All are optional.
 | `CORS_ORIGINS` | `http://localhost:3000` and `http://127.0.0.1:3000` | Pages allowed to call the API |
 | `TRUSTED_HOSTS` | `localhost,127.0.0.1` | Host names the API answers to |
 | `IMAGE_DIR` | `~/.local/share/agentic_logger/images` | Where copied images are kept |
+| `EXCLUDE_WINDOWS` | `Private Browsing,Incognito,InPrivate` | Windows to save nothing from: words in the title or app name, for example `KeePassXC,My Bank` |
 | `RETENTION_DAYS` | `0` (keep everything) | Capture deletes events and images older than this many days |
 
 ## API

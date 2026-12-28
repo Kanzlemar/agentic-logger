@@ -38,6 +38,15 @@ PAUSE_FILE = os.path.expanduser('~/.local/share/agentic_logger/paused')
 # Events older than this many days are deleted; 0 keeps everything
 RETENTION_DAYS = int(os.getenv('RETENTION_DAYS') or 0)
 
+# Nothing is saved from windows with one of these words in their title or app name
+EXCLUDE_WINDOWS = [word.strip().lower() for word in os.getenv(
+    'EXCLUDE_WINDOWS', 'Private Browsing,Incognito,InPrivate').split(',') if word.strip()]
+
+
+def is_excluded(window: Optional[Dict[str, Any]]) -> bool:
+    names = f"{window.get('window_title')} {window.get('application')}".lower() if window else ''
+    return any(word in names for word in EXCLUDE_WINDOWS)
+
 
 class EventOrchestrator:
     """Orchestrate event processing pipeline"""
@@ -68,6 +77,8 @@ class EventOrchestrator:
         self.analysis_queue: queue.Queue[Optional[int]] = queue.Queue()
         self.analysis_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        # Copies whose summary was tried again in this run, so one that always fails is not retried forever
+        self.summaries_retried: set[int] = set()
 
         self.running = False
 
@@ -171,8 +182,11 @@ class EventOrchestrator:
 
     def _process_text_event(self, content: str):
         """Process text clipboard event"""
+        window = self.activity_watcher.get_current()
+        if is_excluded(window):
+            return
         content = filter_sensitive_content(content)
-        activity = filter_window(self.activity_watcher.get_current())
+        activity = filter_window(window)
         # The placeholder starts with '[', which would read as JSON
         content_type = 'text' if content == SENSITIVE_PLACEHOLDER else ClipboardEventExtractor.get_content_type(content)
         event = self._clipboard_event(content, content_type, activity)
@@ -186,7 +200,10 @@ class EventOrchestrator:
 
     def _process_image_event(self, image_data: bytes):
         """Process image clipboard event"""
-        activity = filter_window(self.activity_watcher.get_current())
+        window = self.activity_watcher.get_current()
+        if is_excluded(window):
+            return
+        activity = filter_window(window)
         ocr_result = self.ocr_agent.process_clipboard_image(image_data)
 
         if not ocr_result or not ocr_result.get('success'):
@@ -243,6 +260,21 @@ class EventOrchestrator:
             self.analysis_queue.put(event_id)
         return len(ids)
 
+    def queue_missing_summaries(self, limit: int = 20) -> int:
+        """Queue the newest copies without a summary, saved while Ollama was off or the model was missing"""
+        if not self.analysis_queue.empty() or not self.llm_processor.available:
+            return 0
+        with self.app.app_context():
+            ids = [event_id for (event_id,) in self.db.session.query(ClipboardEvent.id).filter(
+                or_(ClipboardEvent.processed_summary.is_(None), ClipboardEvent.processed_summary == ''),
+                ClipboardEvent.raw_content.notin_(['', SENSITIVE_PLACEHOLDER]),
+                ClipboardEvent.id.notin_(self.summaries_retried),
+            ).order_by(ClipboardEvent.id.desc()).limit(limit)]
+        self.summaries_retried.update(ids)
+        for event_id in ids:
+            self.analysis_queue.put(event_id)
+        return len(ids)
+
     def remove_deleted_images(self):
         """Remove image files of events deleted through the API, which cannot reach this folder"""
         with self.app.app_context():
@@ -275,6 +307,7 @@ class EventOrchestrator:
                     if deleted := self.remove_old_events(RETENTION_DAYS):
                         print(f"   Deleted {deleted} events older than {RETENTION_DAYS} days")
                 self.remove_deleted_images()
+                self.queue_missing_summaries()
             except Exception as e:
                 # The failed app context already removed its session, which rolled it back
                 print(f"   Cleanup failed: {e}")
@@ -288,7 +321,7 @@ class EventOrchestrator:
 
     def _on_activity_event(self, activity_data: Dict[str, Any]):
         """Handle activity change event"""
-        if self.paused():
+        if self.paused() or is_excluded(activity_data):
             return
         activity_data = filter_window(activity_data) or activity_data
         print(f"\n🪟 Activity: {activity_data['application']}")
