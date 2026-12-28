@@ -19,6 +19,12 @@ logger = logging.getLogger(__name__)
 # A copy that offers any of these is treated as text, even if it also has an image
 TEXT_TARGETS = ('UTF8_STRING', 'STRING', 'TEXT', 'text/plain', 'text/plain;charset=utf-8')
 
+# --no-newline, or wl-paste adds one that was never copied
+READ_TEXT = {
+    'xclip': ['xclip', '-selection', 'clipboard', '-o'],
+    'wl-clipboard': ['wl-paste', '--no-newline'],
+}
+
 # A copy whose save keeps failing is given up on after this many checks, about a minute
 MAX_SAVE_TRIES = 60
 
@@ -110,34 +116,17 @@ class ClipboardWatcher:
                     'timestamp': datetime.utcnow()
                 }
 
-            if self.platform == 'xclip':
-                result = subprocess.run(
-                    ['xclip', '-selection', 'clipboard', '-o'],
-                    capture_output=True,
-                    timeout=2,
-                    text=True
-                )
+            if self.platform in READ_TEXT:
+                # Copies are not always valid UTF-8; keep the readable part rather than lose the copy
+                result = subprocess.run(READ_TEXT[self.platform], capture_output=True, timeout=2,
+                                        encoding='utf-8', errors='replace')
                 if result.returncode == 0:
                     return {
                         'type': 'text',
-                        'content': result.stdout,
+                        'content': result.stdout.replace('\x00', ''),  # PostgreSQL text cannot hold NUL
                         'timestamp': datetime.utcnow()
                     }
-            
-            elif self.platform == 'wl-clipboard':
-                result = subprocess.run(
-                    ['wl-paste'],
-                    capture_output=True,
-                    timeout=2,
-                    text=True
-                )
-                if result.returncode == 0:
-                    return {
-                        'type': 'text',
-                        'content': result.stdout,
-                        'timestamp': datetime.utcnow()
-                    }
-            
+
             elif self.platform == 'pyperclip':
                 import pyperclip
                 content = pyperclip.paste()
@@ -153,6 +142,16 @@ class ClipboardWatcher:
         
         return None
     
+    @staticmethod
+    def _hash(content) -> str:
+        return hashlib.md5(content if isinstance(content, bytes) else content.encode()).hexdigest()
+
+    def _skip_current_copy(self):
+        """Count what is on the clipboard now as seen, or every restart saves it again, even after it was deleted"""
+        current = self._get_clipboard_content()
+        if current and current['content']:
+            self.last_hash = self._hash(current['content'])
+
     def _check_clipboard(self):
         """Check if clipboard content changed"""
         content_data = self._get_clipboard_content()
@@ -161,12 +160,10 @@ class ClipboardWatcher:
             return
         
         content = content_data['content']
-        if not content:
+        if not content or (isinstance(content, str) and not content.strip()):
             return
 
-        content_bytes = content if isinstance(content, bytes) else content.encode()
-        content_hash = hashlib.md5(content_bytes).hexdigest()
-
+        content_hash = self._hash(content)
         if content_hash != self.last_hash:
             if self.on_change_callback:
                 try:
@@ -200,6 +197,7 @@ class ClipboardWatcher:
             print("Warning: No clipboard manager detected. Clipboard watching disabled.")
             return
         
+        self._skip_current_copy()
         self.running = True
         self.thread = threading.Thread(target=self._watch_loop, daemon=True)
         self.thread.start()

@@ -540,3 +540,56 @@ def test_out_of_range_history_time_does_not_lose_the_batch():
     commands = CommandLogger()._parse_zsh_history([': 99999999999999999:0;first', ': 1700000000:0;second'])
 
     assert [c['command'] for c in commands] == ['first', 'second']
+
+
+def test_reads_non_ascii_zsh_commands(logger):
+    command_logger, zsh = logger
+    # zsh saves some bytes of non-ASCII characters as 0x83 and the byte xor 32
+    entry = 'echo à 🚀'.encode()
+    stored = b''.join(bytes([0x83, byte ^ 32]) if 0x83 <= byte <= 0xa2 else bytes([byte]) for byte in entry)
+    zsh.write_bytes(b': 1700000000:0;' + stored + b'\n')
+
+    commands = [command['command'] for command in command_logger.read_new_commands() if command['shell'] == 'zsh']
+    assert commands == ['echo à 🚀']
+
+
+def test_joins_multi_line_bash_commands_with_timestamps(logger):
+    commands = logger[0]._parse_bash_history(
+        ['before', '#1700000000', 'cat <<E', '', 'body', 'E', '#1700000005', 'git status'])
+
+    assert [command['command'] for command in commands] == ['before', 'cat <<E\n\nbody\nE', 'git status']
+
+
+def fake_clipboard(monkeypatch, content):
+    """A watcher on a fake X11 clipboard holding these bytes"""
+    import subprocess
+    from agents.clipboard_watcher import ClipboardWatcher
+
+    def fake_run(command, encoding=None, errors='strict', **kwargs):
+        out = b'UTF8_STRING\n' if 'TARGETS' in command else content
+        text = kwargs.get('text') or encoding
+        return subprocess.CompletedProcess(command, 0, out.decode(encoding or 'utf-8', errors) if text else out, '')
+
+    saved = []
+    watcher = ClipboardWatcher(on_change_callback=lambda data: saved.append(data['content']))
+    watcher.platform = 'xclip'
+    monkeypatch.setattr(subprocess, 'run', fake_run)
+    return watcher, saved
+
+
+@pytest.mark.parametrize('content, expected', [
+    (b'caf\xe9 latin1', ['caf\ufffd latin1']),
+    (b'with \x00nul', ['with nul']),
+    (b' \n ', []),
+])
+def test_odd_copies_do_not_get_lost_or_break_the_save(monkeypatch, content, expected):
+    watcher, saved = fake_clipboard(monkeypatch, content)
+    watcher._check_clipboard()
+    assert saved == expected
+
+
+def test_a_restart_does_not_save_the_same_copy_again(monkeypatch):
+    watcher, saved = fake_clipboard(monkeypatch, b'copied before')
+    watcher._skip_current_copy()
+    watcher._check_clipboard()
+    assert saved == []

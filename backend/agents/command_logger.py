@@ -15,6 +15,11 @@ ZSH_ENTRY = re.compile(r': (\d+):\d+;(.*)', re.DOTALL)
 MAX_DELIVERY_TRIES = 60
 
 
+def _unmetafy(data: bytes) -> bytes:
+    """Undo zsh's history encoding: some bytes of non-ASCII text are saved as 0x83 and the byte xor 32"""
+    return re.sub(rb'\x83(.)', lambda match: bytes([match.group(1)[0] ^ 32]), data, flags=re.DOTALL)
+
+
 def _utc_from_epoch(seconds: str) -> datetime:
     """Naive UTC datetime, like datetime.utcnow(), from a history timestamp; now if it is out of range"""
     try:
@@ -63,26 +68,29 @@ class CommandLogger:
         # A line still being written is left for the next read
         end = data.rfind(b'\n') + 1
         self.positions[path] = position + end
-        return data[:end].decode('utf-8', errors='ignore').splitlines()
+        return self._decode(path, data[:end])
+
+    def _decode(self, path: str, data: bytes) -> list[str]:
+        """Lines of raw history; NUL is dropped because PostgreSQL text cannot hold it"""
+        if path == self.zsh_history_file:
+            data = _unmetafy(data)
+        return data.decode('utf-8', errors='ignore').replace('\x00', '').rstrip('\n').split('\n')
 
     def _parse_bash_history(self, lines: list[str]) -> list[Dict[str, Any]]:
         """Parse bash history lines, with '#<epoch>' lines when HISTTIMEFORMAT is set"""
-        commands = []
-        timestamp = None
+        # As bash does: with timestamps, every line up to the next one is part of the same command
+        entries: list[tuple[Optional[datetime], list[str]]] = []
         for line in lines:
-            if not line.strip():
-                continue
             match = BASH_TIMESTAMP.fullmatch(line.strip())
             if match:
-                timestamp = _utc_from_epoch(match.group(1))
-                continue
-            commands.append({
-                'command': line.strip(),
-                'shell': 'bash',
-                'timestamp': timestamp or datetime.utcnow()
-            })
-            timestamp = None
-        return commands
+                entries.append((_utc_from_epoch(match.group(1)), []))
+            elif entries and entries[-1][0]:
+                entries[-1][1].append(line)
+            else:
+                entries.append((None, [line]))
+
+        return [{'command': command, 'shell': 'bash', 'timestamp': timestamp or datetime.utcnow()}
+                for timestamp, command_lines in entries if (command := '\n'.join(command_lines).strip())]
 
     def _parse_zsh_history(self, lines: list[str]) -> list[Dict[str, Any]]:
         """Parse zsh history lines (extended format, multi-line commands end lines with a backslash)"""
@@ -131,10 +139,10 @@ class CommandLogger:
             return []
 
         parse = dict(self._history_files())[history_file]
-        with open(history_file, 'r', encoding='utf-8', errors='ignore') as f:
+        with open(history_file, 'rb') as f:
             start = max(0, os.path.getsize(history_file) - 10000)  # Last ~10KB
             f.seek(start)
-            lines = f.read().splitlines()
+            lines = self._decode(history_file, f.read())
 
         # Starting mid-file, the first line may be cut
         commands = parse(lines[1:] if start else lines)
