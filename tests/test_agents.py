@@ -61,9 +61,9 @@ def test_ordinary_text_is_kept(text):
 
 @pytest.mark.parametrize('word', ['a-', 'curl ', 'mysql ', 'login ', '4111 ', 'A_KEY_'])
 def test_filter_is_fast_on_long_lines(word):
-    started = time.monotonic()
+    started = time.process_time()
     filter_sensitive_content(word * (200_000 // len(word)))
-    assert time.monotonic() - started < 2
+    assert time.process_time() - started < 2
 
 
 @pytest.mark.parametrize('content, expected', [
