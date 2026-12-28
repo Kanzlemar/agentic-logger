@@ -21,12 +21,14 @@ try:
     )
     from models import db
     from extensions import utc_iso
+    from request_args import MAX_HOURS, error_status, json_object, query_number, text, whole
 except ImportError:
     from .models_extended import (
         ClipboardEvent, ActivityEvent, CommandEvent, OCRResult, DeletedImage
     )
     from .models import db
     from .extensions import utc_iso
+    from .request_args import MAX_HOURS, error_status, json_object, query_number, text, whole
 
 
 def _matches_all_words(columns, query_text):
@@ -99,11 +101,11 @@ def register_extended_routes(app):
         """Get clipboard events with advanced filtering."""
         try:
             # Query parameters
-            limit = request.args.get('limit', 50, type=int)
-            offset = request.args.get('offset', 0, type=int)
+            limit = query_number('limit', 50)
+            offset = query_number('offset', 0)
             content_type_filter = request.args.get('content_type', None)  # 'url', 'code', 'json', 'text'
             search_text = request.args.get('search', None)
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             min_size = request.args.get('min_size', None, type=int)
             max_size = request.args.get('max_size', None, type=int)
             app_filter = request.args.get('app', None)
@@ -199,10 +201,10 @@ def register_extended_routes(app):
     def get_activity_timeline():
         """Get activity/window tracking events with filtering."""
         try:
-            limit = request.args.get('limit', 100, type=int)
-            offset = request.args.get('offset', 0, type=int)
+            limit = query_number('limit', 100)
+            offset = query_number('offset', 0)
             app_filter = request.args.get('app', None)
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             search_text = request.args.get('search', None)
             
             query = ActivityEvent.query
@@ -265,10 +267,10 @@ def register_extended_routes(app):
     def get_command_history():
         """Get shell command execution history with filtering."""
         try:
-            limit = request.args.get('limit', 100, type=int)
-            offset = request.args.get('offset', 0, type=int)
+            limit = query_number('limit', 100)
+            offset = query_number('offset', 0)
             search_cmd = request.args.get('search', None)
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             exit_code = request.args.get('exit_code', None, type=int)
             
             query = CommandEvent.query
@@ -333,11 +335,11 @@ def register_extended_routes(app):
     def search_events():
         """Keyword search across clipboard, window and command events, newest first."""
         try:
-            data = request.get_json() or {}
-            query_text = data.get('query', '')
+            data = json_object()
+            query_text = text(data.get('query'))
             event_types = data.get('types', ['clipboard', 'activity', 'commands'])  # Which tables to search
-            limit = data.get('limit', 50)
-            hours = data.get('hours')  # All time unless given
+            limit = whole(data.get('limit'), 50)
+            hours = whole(data.get('hours'), 0, high=MAX_HOURS)  # All time unless given
             
             if not query_text:
                 return jsonify({'success': False, 'error': 'Query text required'}), 400
@@ -413,14 +415,14 @@ def register_extended_routes(app):
                 'data': results[:limit]
             }), 200
         except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return jsonify({'success': False, 'error': str(e)}), error_status(e)
     
     
     @app.route('/api/stats', methods=['GET'])
     def get_system_stats():
         """Get system statistics."""
         try:
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             since = datetime.utcnow() - timedelta(hours=hours)
             
             # Count events by type

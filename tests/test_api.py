@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_health(client):
     assert client.get('/health').status_code == 200
 
@@ -506,3 +509,29 @@ def test_empty_trusted_hosts_keeps_the_default(monkeypatch):
 
     monkeypatch.setenv('TRUSTED_HOSTS', ' , ')
     assert env_list('TRUSTED_HOSTS', 'localhost,127.0.0.1') == ['localhost', '127.0.0.1']
+
+
+@pytest.mark.parametrize('path', [
+    '/api/clipboard?limit=-1', '/api/activity?offset=-5', '/api/commands?hours=99999999999',
+    '/api/clipboard?limit=abc', '/api/stats?hours=99999999999', '/api/events?limit=-1',
+])
+def test_odd_numbers_in_the_address_are_corrected(client, path):
+    assert client.get(path).status_code == 200
+
+
+@pytest.mark.parametrize('path, body, status', [
+    ('/api/search', [], 400), ('/api/search', {'query': 5}, 400), ('/api/search', {'query': '\x00'}, 400),
+    ('/api/search', {'query': 'a', 'limit': '5', 'hours': 'x'}, 200), ('/api/search', {'query': 'a', 'limit': -3}, 200),
+    ('/api/search/semantic', [], 400), ('/api/search/semantic', {'query': 'a', 'min_similarity': 'x'}, 400),
+    ('/api/search/keywords', {'keywords': [1]}, 400), ('/api/search/keywords', {'keywords': 'word'}, 200),
+    ('/api/events', {}, 400), ('/api/events', [], 400), ('/api/sessions', {}, 400),
+])
+def test_odd_bodies_get_a_clear_answer(client, path, body, status):
+    assert client.post(path, json=body).status_code == status
+
+
+def test_semantic_search_says_when_the_model_is_missing(client, monkeypatch):
+    monkeypatch.setattr('search.embedder.generate_embedding', lambda text: None)
+    response = client.post('/api/search/semantic', json={'query': 'budget'})
+    assert response.status_code == 503
+    assert 'model' in response.get_json()['error']

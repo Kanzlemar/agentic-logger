@@ -479,6 +479,7 @@ def start_background_processor(app, db, ollama_url: str = OLLAMA_URL, interval: 
 def register_processing_routes(app, db):
     """Register API endpoints for processing"""
     from flask import jsonify, request
+    from request_args import error_status, json_object, whole
     
     queue = ProcessingQueue(db)
     
@@ -528,8 +529,8 @@ def register_processing_routes(app, db):
     def batch_process():
         """Process batch of unprocessed events"""
         try:
-            data = request.get_json() or {}
-            limit = data.get('limit', 10)
+            data = json_object()
+            limit = whole(data.get('limit'), 10)
             event_type = data.get('type', 'clipboard')
             
             stats = queue.process_unprocessed_events(limit=limit, event_type=event_type)
@@ -539,4 +540,4 @@ def register_processing_routes(app, db):
                 'stats': stats
             }), 200
         except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return jsonify({'success': False, 'error': str(e)}), error_status(e)

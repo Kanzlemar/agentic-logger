@@ -4,6 +4,7 @@ API Routes and Endpoints
 from flask import Blueprint, request, jsonify
 from extensions import db, utc_iso
 from models import Event, AgentSession
+from request_args import MAX_HOURS, error_status, json_object, query_number, text as text_value, whole
 from datetime import datetime, timedelta
 from sqlalchemy import or_, text
 
@@ -30,10 +31,12 @@ def health_check():
 def create_event():
     """Create a new event"""
     try:
-        data = request.get_json()
-        
+        data = json_object()
+        if not text_value(data.get('event_type')):
+            return jsonify({'error': 'event_type is required'}), 400
+
         event = Event(
-            event_type=data.get('event_type'),
+            event_type=data['event_type'],
             agent_id=data.get('agent_id'),
             task_id=data.get('task_id'),
             message=data.get('message'),
@@ -58,8 +61,8 @@ def list_events():
     try:
         agent_id = request.args.get('agent_id')
         task_id = request.args.get('task_id')
-        limit = request.args.get('limit', 100, type=int)
-        offset = request.args.get('offset', 0, type=int)
+        limit = query_number('limit', 100)
+        offset = query_number('offset', 0)
         
         query = Event.query
         
@@ -96,9 +99,11 @@ def get_event(event_id):
 def create_session():
     """Create agent session"""
     try:
-        data = request.get_json()
+        data = json_object()
         
-        agent_id = data.get('agent_id')
+        agent_id = text_value(data.get('agent_id'))
+        if not agent_id:
+            return jsonify({'error': 'agent_id is required'}), 400
         session = AgentSession.query.filter_by(agent_id=agent_id).first()
         
         if session:
@@ -133,7 +138,7 @@ def get_session(agent_id):
 def update_session(agent_id):
     """Update agent session"""
     try:
-        data = request.get_json()
+        data = json_object()
         session = AgentSession.query.filter_by(agent_id=agent_id).first()
         
         if not session:
@@ -158,7 +163,7 @@ def update_session(agent_id):
 def get_stats():
     """Get statistics summary"""
     try:
-        hours = request.args.get('hours', 24, type=int)
+        hours = query_number('hours', 24, high=MAX_HOURS)
         since = datetime.utcnow() - timedelta(hours=hours)
         
         total_events = Event.query.filter(Event.timestamp >= since).count()
@@ -183,24 +188,29 @@ def get_stats():
 def semantic_search():
     """Perform semantic search across clipboard events"""
     try:
-        from search import semantic_search as search_clipboard
+        from search import EmbeddingUnavailable, semantic_search as search_clipboard
 
-        data = request.get_json()
-        query = data.get('query')
-        limit = data.get('limit', 20)
-        min_similarity = float(data.get('min_similarity', 0))
+        data = json_object()
+        query = text_value(data.get('query'))
+        limit = whole(data.get('limit'), 20)
+        min_similarity = data.get('min_similarity', 0)
+        if not isinstance(min_similarity, (int, float)):
+            return jsonify({'error': 'min_similarity must be a number'}), 400
 
         if not query:
             return jsonify({'error': 'Query parameter required'}), 400
 
-        results = search_clipboard(query, limit, min_similarity)
+        try:
+            results = search_clipboard(query, limit, min_similarity)
+        except EmbeddingUnavailable as e:
+            return jsonify({'error': str(e)}), 503
         return jsonify({
             'query': query,
             'results': results,
             'count': len(results)
         }), 200
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': str(e)}), error_status(e)
 
 @api_bp.route('/search/keywords', methods=['POST'])
 def keyword_search():
@@ -208,9 +218,11 @@ def keyword_search():
     try:
         from models_extended import ClipboardEvent
         
-        data = request.get_json()
-        keywords = data.get('keywords', [])
-        limit = data.get('limit', 50)
+        data = json_object()
+        keywords = data.get('keywords') or []
+        # One word on its own is fine too; walking over its letters would match nearly everything
+        keywords = [keyword for keyword in map(text_value, [keywords] if isinstance(keywords, str) else keywords) if keyword]
+        limit = whole(data.get('limit'), 50)
         
         if not keywords:
             return jsonify({'error': 'Keywords parameter required'}), 400
@@ -235,4 +247,4 @@ def keyword_search():
             'count': len(results)
         }), 200
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': str(e)}), error_status(e)

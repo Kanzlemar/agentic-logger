@@ -13,10 +13,17 @@ from models_extended import ClipboardEvent
 embedder = LLMProcessor()
 
 
+class EmbeddingUnavailable(Exception):
+    """The embedding model could not be loaded, so there is nothing to compare with"""
+
+
 def semantic_search(query: str, limit: int = 20, min_similarity: float = 0.0):
     """Rank every saved clipboard event with an embedding by cosine similarity to the query"""
     query_embedding = embedder.generate_embedding(query)
     if not query_embedding:
+        raise EmbeddingUnavailable('The search model is not available. It is downloaded on the first search, '
+                                   'so check the internet connection and try again.')
+    if limit < 1:
         return []
 
     # Score all events from id and embedding only, read in chunks, keeping just the best scores
