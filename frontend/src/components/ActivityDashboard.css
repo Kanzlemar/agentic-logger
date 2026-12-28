@@ -413,8 +413,7 @@
   word-break: break-all;
 }
 
-.command-dir,
-.command-user {
+.command-dir {
   font-size: 12px;
   color: #7f8c8d;
 }
@@ -672,8 +671,7 @@
   color: #999;
 }
 
-.content-length,
-.system-indicator {
+.content-length {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -682,11 +680,6 @@
   padding: 6px 10px;
   border-radius: 4px;
   color: #666;
-}
-
-.system-indicator {
-  background: #fff3e0;
-  color: #e65100;
 }
 
 .event-body {
@@ -780,31 +773,6 @@
   border-top: 1px solid #f0f0f0;
 }
 
-.event-footer-interaction {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid #f0f0f0;
-}
-
-.view-details-btn {
-  background: #0066cc;
-  color: white;
-  border: none;
-  padding: 6px 12px;
-  border-radius: 4px;
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.view-details-btn:hover {
-  background: #0052a3;
-  transform: translateX(2px);
-}
-
 .timeline-item {
   cursor: pointer;
   transition: all 0.2s ease;
@@ -812,18 +780,6 @@
 
 .timeline-item:hover {
   background: #f5f5f5;
-}
-
-.view-details {
-  font-size: 12px;
-  color: #0066cc;
-  margin-top: 8px;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.timeline-item:hover .view-details {
-  opacity: 1;
 }
 
 .command-item {
@@ -834,10 +790,6 @@
 .command-item:hover {
   background: #f5f5f5;
   border-left: 3px solid #0066cc;
-}
-
-.command-item:hover .view-details {
-  opacity: 1;
 }
 
 /* Responsive */
@@ -914,4 +866,54 @@
 .load-more-button:hover {
   background: #f8f9fa;
   border-color: #3498db;
+}
+
+/* Copy, filters and keyboard use */
+.copy-button {
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.copy-button:hover {
+  border-color: #3498db;
+}
+
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.list-filter-text {
+  padding: 10px 15px;
+  border: 1px solid #ddd;
+  border-radius: 5px;
+  font-size: 14px;
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+
+.failed-only,
+.list-count {
+  font-size: 14px;
+  color: #666;
+}
+
+.timeline-item,
+.command-item,
+.search-result-card {
+  cursor: pointer;
+}
+
+[role='button']:focus-visible,
+button:focus-visible {
+  outline: 3px solid #3498db;
+  outline-offset: 2px;
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { CopyButton, clickable, formatWhen } from './shared';
 
 const EnhancedClipboardCard = ({ event, onDetailClick }) => {
   // Parse metadata if it exists
@@ -15,10 +16,10 @@ const EnhancedClipboardCard = ({ event, onDetailClick }) => {
 
   // The list API sends these as flat fields
   const contentAnalysis = metadata;
-  const systemState = metadata;
 
   // Determine content icon
   const getContentIcon = () => {
+    if (event.has_image) return '🖼️';
     if (contentAnalysis.is_url) return '🔗';
     if (contentAnalysis.is_code) return '💻';
     if (contentAnalysis.is_json) return '📋';
@@ -29,13 +30,13 @@ const EnhancedClipboardCard = ({ event, onDetailClick }) => {
   const contentLength = contentAnalysis.content_length || event.raw_content?.length || 0;
 
   return (
-    <div className="event-card clipboard-event" onClick={() => onDetailClick('clipboard', event.id)}>
+    <div className="event-card clipboard-event" {...clickable(() => onDetailClick('clipboard', event.id))}>
       <div className="event-header">
         <div className="event-header-left">
           <span className="content-icon-badge">{contentIcon}</span>
           <div className="event-meta">
             <span className="event-type-badge">{event.content_type}</span>
-            <span className="event-time">{new Date(event.timestamp).toLocaleTimeString()}</span>
+            <span className="event-time">{formatWhen(event.timestamp)}</span>
           </div>
         </div>
         <div className="event-header-right">
@@ -44,11 +45,7 @@ const EnhancedClipboardCard = ({ event, onDetailClick }) => {
               📏 {contentLength > 1000 ? `${(contentLength / 1024).toFixed(1)}KB` : `${contentLength}B`}
             </span>
           )}
-          {systemState.cpu_percent != null && (
-            <span className="system-indicator" title={`CPU: ${systemState.cpu_percent.toFixed(1)}% | Memory: ${systemState.memory_percent?.toFixed(1)}%`}>
-              💻 {systemState.cpu_percent.toFixed(0)}%
-            </span>
-          )}
+          <CopyButton eventType="clipboard" eventId={event.id} />
         </div>
       </div>
 
@@ -92,13 +89,10 @@ const EnhancedClipboardCard = ({ event, onDetailClick }) => {
 
       {event.has_image && (
         <div className="event-footer">
-          🖼️ Image attached ({event.ocr_count || 0} OCR results)
+          🖼️ Copied image, shown with the text found in it
         </div>
       )}
 
-      <div className="event-footer-interaction">
-        <button className="view-details-btn">View Details →</button>
-      </div>
     </div>
   );
 };

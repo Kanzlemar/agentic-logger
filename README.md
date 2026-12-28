@@ -90,7 +90,11 @@ flowchart LR
     G --> H[React dashboard]
 ```
 
-Search in two ways from the dashboard. Press Enter to search by meaning, or Shift+Enter to match exact words.
+The dashboard refreshes itself every 10 seconds. Copy anything back with one click, filter a list by text or kind, or show only the commands that failed.
+
+Search in two ways: press Enter to search the clipboard by meaning, or Shift+Enter to find exact words in copies, windows and commands.
+
+Open any event and choose **Around this moment** to see what you copied, looked at and ran in the 10 minutes before and after it, for example the page and the error that led to a fix.
 
 ## Privacy
 
@@ -128,6 +132,7 @@ Copy `.env.example` to `.env` to change a setting. All are optional.
 | `GET /api/clipboard/<id>/details` (also `activity`, `commands`) | One event in full |
 | `POST /api/search` | Search everything captured |
 | `POST /api/search/semantic`, `/api/search/keywords` | Search the clipboard |
+| `GET /api/timeline?at=<time>&minutes=10` | Everything around one moment |
 | `GET /api/stats` | Capture counts and top apps |
 | `POST /api/events`, `GET /api/events` | Log events from your own agents |
 | `POST /api/sessions`, `GET`/`PUT /api/sessions/<agent_id>` | Track agent sessions |

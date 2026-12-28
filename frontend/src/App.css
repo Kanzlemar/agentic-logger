@@ -30,44 +30,7 @@
   letter-spacing: 0.5px;
 }
 
-.navbar-menu {
-  display: flex;
-  gap: 15px;
-  align-items: center;
-}
-
-.nav-button {
-  background: rgba(255, 255, 255, 0.2);
-  color: white;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  padding: 10px 20px;
-  border-radius: 5px;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  transition: all 0.3s ease;
-}
-
-.nav-button:hover {
-  background: rgba(255, 255, 255, 0.3);
-  border-color: white;
-}
-
-.nav-button.active {
-  background: white;
-  color: #667eea;
-  border-color: white;
-}
-
 /* Main content */
-.App-main {
-  flex: 1;
-  padding: 20px;
-  max-width: 1400px;
-  width: 100%;
-  margin: 0 auto;
-}
-
 /* Footer */
 .app-footer {
   background: #2c3e50;
@@ -83,27 +46,6 @@
 }
 
 /* Original styles */
-.App-header {
-  background-color: #282c34;
-  padding: 20px;
-  color: white;
-  text-align: center;
-}
-
-.App-header h1 {
-  margin: 0;
-}
-
-.events-container {
-  max-width: 1200px;
-  margin: 0 auto;
-}
-
-.events-container h2 {
-  color: #282c34;
-  margin-bottom: 20px;
-}
-
 .events-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
@@ -127,11 +69,6 @@
 .event-card h3 {
   margin: 0 0 10px 0;
   color: #282c34;
-}
-
-.event-message {
-  color: #555;
-  margin: 10px 0;
 }
 
 .event-meta {
