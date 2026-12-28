@@ -66,7 +66,7 @@ Shell history does not record exit codes, folders or durations. To save those to
 source /path/to/agentic-logger/shell-hook.sh
 ```
 
-The hook also saves every command right away. Commands that start with a space, or run while capture is paused, are never written. In bash, the same command twice in a row counts once if your history skips duplicates.
+The hook also saves every command right away. Commands that start with a space, or run while capture is paused, are never written. In bash, the same command twice in a row counts once if your history skips duplicates (`ignoredups`).
 
 Without the hook, exit codes show as unknown.
 Bash writes history only when a shell exits, so commands show up late. To save each command right away, add this to `~/.bashrc`:

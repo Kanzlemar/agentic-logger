@@ -719,13 +719,14 @@ def test_shell_hook_saves_a_command_still_running_when_the_terminal_closes(hooke
     assert [(c['command'], c['exit_code']) for c in hooked.read_new_commands()] == [('sleep 0.1', 0), ('sleep 20', None)]
 
 
-def test_shell_hook_writes_nothing_once_capture_was_killed(hooked, tmp_path):
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+def test_shell_hook_writes_nothing_once_capture_was_killed(hooked, tmp_path, shell):
     import subprocess
     gone = subprocess.Popen(['true'])
     gone.wait()
     with open(os.path.join(hooked.hook_dir, 'on'), 'w') as on:
         on.write(f'{gone.pid}\n')  # Left behind by a killed capture
-    run_shell(tmp_path, 'bash', 'echo unseen\nexit\n')
+    run_shell(tmp_path, shell, 'echo unseen\nexit\n')
     assert os.listdir(hooked.hook_dir) == ['on']
 
 
@@ -741,13 +742,19 @@ def test_commands_before_a_later_run_of_the_same_one_are_kept(tmp_path):
     assert [c['command'] for c in command_logger.read_new_commands()] == ['cd project', 'rm -rf build', 'ls']
 
 
-def test_shell_hook_writes_nothing_while_paused_or_off(hooked, tmp_path):
+def test_bash_hook_saves_repeated_commands_when_history_drops_them(hooked, tmp_path):
+    run_shell(tmp_path, 'bash', 'HISTCONTROL=erasedups\nset -o noclobber\necho one\necho two\necho one\necho two\nexit\n')
+    assert [c['command'] for c in hooked.read_new_commands()][2:] == ['echo one', 'echo two', 'echo one', 'echo two']
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+def test_shell_hook_writes_nothing_while_paused_or_off(hooked, tmp_path, shell):
     paused = tmp_path / '.local/share/agentic_logger/paused'
     paused.touch()
-    run_shell(tmp_path, 'bash', 'echo paused\nexit\n')
+    run_shell(tmp_path, shell, 'echo paused\nexit\n')
     paused.unlink()
     hooked.stop()
-    run_shell(tmp_path, 'bash', 'echo off\nexit\n')
+    run_shell(tmp_path, shell, 'echo off\nexit\n')
     assert os.listdir(hooked.hook_dir) == []
 
 
@@ -783,26 +790,29 @@ def test_nothing_is_saved_from_excluded_windows(app, orchestrator, monkeypatch):
 
 
 def test_missing_summaries_are_queued_once_ollama_is_there(app, orchestrator, monkeypatch):
+    from datetime import datetime, timedelta
     from extensions import db
     from models_extended import ClipboardEvent
 
     with app.app_context():
         event = ClipboardEvent(raw_content='saved while Ollama was off', embedding=[1.0])
-        db.session.add(event)
+        old = ClipboardEvent(raw_content='saved long ago', embedding=[1.0], timestamp=datetime.utcnow() - timedelta(days=31))
+        db.session.add_all([event, old])
         db.session.commit()
-        event_id = event.id
+        event_id, old_id = event.id, old.id
 
     monkeypatch.setattr(type(orchestrator.llm_processor), 'available', False)
     assert orchestrator.queue_missing_summaries() == 0
     monkeypatch.setattr(type(orchestrator.llm_processor), 'available', True)
     assert orchestrator.queue_missing_summaries() >= 1
     queued = [orchestrator.analysis_queue.get() for _ in range(orchestrator.analysis_queue.qsize())]
-    assert event_id in queued
+    assert event_id in queued and old_id not in queued
     # A summary that fails again is not retried forever
     assert orchestrator.queue_missing_summaries() == 0
 
     with app.app_context():
-        db.session.delete(db.session.get(ClipboardEvent, event_id))
+        for saved in (event_id, old_id):
+            db.session.delete(db.session.get(ClipboardEvent, saved))
         db.session.commit()
 
 
