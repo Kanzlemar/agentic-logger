@@ -5,6 +5,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+import local_agent_runner  # noqa: E402
 from local_agent_runner import database_url  # noqa: E402
 
 
@@ -36,3 +37,13 @@ def test_explicit_url_is_kept(monkeypatch):
 def test_password_with_url_characters_is_encoded(monkeypatch):
     monkeypatch.setenv('POSTGRES_PASSWORD', 'p@ss/w:rd')
     assert database_url() == 'postgresql://postgres:p%40ss%2Fw%3Ard@localhost:5432/agentic_logger'
+
+
+def test_only_one_capture_runs(monkeypatch, tmp_path):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    first = local_agent_runner.take_capture_lock()
+    assert first and local_agent_runner.take_capture_lock() is None
+    first.close()
+    again = local_agent_runner.take_capture_lock()
+    assert again
+    again.close()

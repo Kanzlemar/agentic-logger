@@ -9,6 +9,42 @@ case "$1" in
     pause) mkdir -p "$(dirname "$PAUSE_FILE")" && touch "$PAUSE_FILE" && echo "Capture paused"; exit 0 ;;
     # Wait one check of every watcher first, so whatever was copied while paused is seen as paused
     resume) echo "Resuming in 6 seconds..."; sleep 6; rm -f "$PAUSE_FILE" && echo "Capture resumed"; exit 0 ;;
+    # Start capture with the desktop session, through a systemd user service
+    autostart)
+        SERVICE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/agentic-logger.service"
+        case "$2" in
+            on)
+                mkdir -p "$(dirname "$SERVICE")"
+                cat > "$SERVICE" <<UNIT
+[Unit]
+Description=Agentic Logger capture
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart="$PWD/capture.sh"
+Environment="PATH=$PATH"
+# The database may still be starting after a reboot
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=graphical-session.target
+UNIT
+                systemctl --user daemon-reload
+                systemctl --user enable --now agentic-logger.service
+                echo "Capture now starts when you log in. See it with: systemctl --user status agentic-logger" ;;
+            off)
+                systemctl --user disable --now agentic-logger.service
+                rm -f "$SERVICE"
+                systemctl --user daemon-reload
+                echo "Capture no longer starts by itself" ;;
+            *) echo "Usage: ./capture.sh autostart on|off"; exit 1 ;;
+        esac
+        exit 0 ;;
+    "") ;;
+    *) echo "Usage: ./capture.sh [pause | resume | autostart on|off]"; exit 1 ;;
 esac
 
 # First run, or requirements changed since the last install

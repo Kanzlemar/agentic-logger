@@ -6,7 +6,9 @@ Usage:
     python local_agent_runner.py
 """
 
+import fcntl
 import os
+import signal
 import sys
 import time
 from urllib.parse import quote
@@ -72,6 +74,19 @@ def scrub_saved_events(app: Flask, apply: bool):
         print("Nothing changed. Run ./scrub.sh --apply to replace them.")
 
 
+def take_capture_lock():
+    """Open file holding the lock, None when another capture is running, which would save everything twice"""
+    path = os.path.expanduser('~/.local/share/agentic_logger/capture.lock')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lock = open(path, 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
 def main():
     """Main entry point"""
     print("🎯 Local Agent Runner for Agentic Logger")
@@ -91,6 +106,16 @@ def main():
     if '--scrub' in sys.argv:
         scrub_saved_events(create_db_app(postgres_url), apply='--apply' in sys.argv)
         return
+
+    lock = take_capture_lock()  # Held until this process ends
+    if not lock:
+        print("❌ Capture is already running")
+        sys.exit(1)
+
+    # systemd and kill send SIGTERM; stop the same way as with Ctrl+C
+    def on_terminate(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, on_terminate)
 
     orchestrator = EventOrchestrator(create_db_app(postgres_url), db)
     print(f"📋 Clipboard platform: {orchestrator.clipboard_watcher.platform}")
