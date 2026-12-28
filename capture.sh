@@ -57,7 +57,7 @@ if [ ! -x .venv/bin/python ] || [ backend/requirements.txt -nt .venv/.installed 
         [ -x .venv/bin/python ] || python3.11 -m venv .venv
         PIP=(.venv/bin/pip install)
     fi
-    "${PIP[@]}" torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+    "${PIP[@]}" torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
     "${PIP[@]}" -r backend/requirements.txt
     touch .venv/.installed
 fi

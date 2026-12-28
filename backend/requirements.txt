@@ -6,7 +6,7 @@ gunicorn==27.0.1
 redis==5.0.0
 elasticsearch==8.10.0
 psycopg2-binary==2.9.13
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 pymilvus==2.3.0
 pydantic==2.4.2
 requests==2.34.2
