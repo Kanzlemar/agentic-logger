@@ -2,7 +2,7 @@
 
 # agentic-logger
 
-<img src="docs/demo.gif" alt="Browsing captured clipboard, windows and commands, then finding a note by meaning" width="100%" />
+<img src="docs/demo.gif" alt="Finding a copied screenshot by meaning, seeing what happened around it, then the commands that failed" width="100%" />
 
 **Searchable history of your clipboard, windows and shell commands, on your own machine.**
 
