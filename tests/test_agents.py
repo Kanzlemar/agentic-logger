@@ -1011,3 +1011,30 @@ def test_captured_text_is_not_printed(app, orchestrator, capsys):
         CommandEvent.query.filter_by(command='ls printedword').delete()
         ActivityEvent.query.filter_by(window_title='printedword').delete()
         db.session.commit()
+
+
+def test_cleanup_leaves_an_image_alone_while_its_event_is_saved(app, orchestrator, tmp_path, monkeypatch):
+    from agents import ocr_agent
+    from extensions import db
+    from models_extended import DeletedImage
+
+    monkeypatch.setattr(ocr_agent, 'IMAGE_DIR', str(tmp_path))
+    image = tmp_path / 'again.png'
+    with app.app_context():
+        db.session.add(DeletedImage(path=str(image)))  # An earlier copy of the same image was deleted
+        db.session.commit()
+
+    def store(data):
+        image.write_bytes(data)
+        # The cleanup thread comes by now; it has to wait
+        assert not orchestrator._image_lock.acquire(blocking=False)
+        return {'success': True, 'extracted_text': 'againword', 'image_path': str(image)}
+
+    monkeypatch.setattr(orchestrator.ocr_agent, 'process_clipboard_image', store)
+    orchestrator._process_image_event(b'png')
+    orchestrator.remove_deleted_images()
+    assert image.exists() and not orchestrator.unsaved_images
+    with app.app_context():
+        from models_extended import ClipboardEvent
+        db.session.delete(ClipboardEvent.query.filter_by(raw_content='againword').one())
+        db.session.commit()
