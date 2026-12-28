@@ -3,6 +3,7 @@ LLM Processing Agent - Process clipboard content with local LLM
 """
 import json
 import os
+import threading
 import time
 import requests
 from datetime import datetime
@@ -25,6 +26,7 @@ class LLMProcessor:
         self.model = model
         self.ollama_url = ollama_url
         self.embedding_model = None
+        self._embedding_lock = threading.Lock()  # The API answers several requests at once
         self._available = False
         self._told_missing_model = False
         self._next_availability_check = 0.0
@@ -98,8 +100,9 @@ Summary:"""
         try:
             from sentence_transformers import SentenceTransformer
             
-            if not self.embedding_model:
-                self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+            with self._embedding_lock:
+                if not self.embedding_model:
+                    self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
             
             return self.embedding_model.encode([text])[0].tolist()
         except Exception as e:

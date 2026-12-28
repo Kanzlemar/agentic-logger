@@ -35,4 +35,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
 # Run gunicorn
-CMD ["gunicorn", "--workers", "1", "--worker-class", "sync", "--bind", "0.0.0.0:8000", "--timeout", "120", "--chdir", "/app", "app:create_app()"]
+CMD ["gunicorn", "--workers", "1", "--threads", "4", "--bind", "0.0.0.0:8000", "--timeout", "120", "--chdir", "/app", "app:create_app()"]

@@ -60,7 +60,8 @@ def _has_card_number(text: str) -> bool:
 
 def filter_sensitive_content(text: str) -> str:
     """Replace the whole text when it looks like it holds a credential"""
-    if any(pattern.search(text) for pattern in SENSITIVE_PATTERNS) or _has_card_number(text):
+    one_line = text.replace('\\\n', ' ')  # A command split over lines with backslashes
+    if any(pattern.search(one_line) for pattern in SENSITIVE_PATTERNS) or _has_card_number(text):
         return SENSITIVE_PLACEHOLDER
     return text
 

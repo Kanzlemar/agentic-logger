@@ -20,6 +20,7 @@ from agents.ocr_agent import SENSITIVE_PLACEHOLDER, filter_sensitive_content
     'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz',
     'postgresql://user:hunter2@db.example.com/app',
     'curl -u admin:hunter2 https://example.com',
+    'curl \\\n  -u admin:hunter2 https://example.com',
     '{"password": "hunter2"}',
     'PGPASSWORD=hunter2 psql',
     'curl --user=admin:hunter2 https://example.com',
@@ -715,3 +716,25 @@ def test_ollama_without_the_model_is_not_available(monkeypatch, capsys):
     assert LLMProcessor(model='tagless').available
     assert not LLMProcessor(model='missing:4b').available
     assert 'ollama pull missing:4b' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('drop, unchanged', [(5, True), (5, False)])
+def test_finds_its_place_in_a_rewritten_history(logger, drop, unchanged):
+    command_logger, zsh = logger
+    lines = [f': {1700000000 + i}:0;command {i}\n' for i in range(200)]
+    zsh.write_text(''.join(lines))
+    for path, _ in command_logger._history_files():
+        command_logger._start_at_end(path)
+
+    # The shell empties the file, then writes it again
+    zsh.write_text('')
+    assert command_logger.read_new_commands() == []
+    # Old lines are gone and new ones added in one go, leaving the file longer or shorter
+    kept = lines[drop:] if unchanged else lines[drop:180] + lines[185:]
+    new = [f': 1700001000:0;new {i} {"x" * 50}\n' for i in range(5)]
+    zsh.write_text(''.join(kept + new[:2]))
+    first = command_logger.read_new_commands()
+    zsh.write_text(''.join((kept + new)[50:]))
+    second = command_logger.read_new_commands()
+
+    assert [c['command'].split(' x')[0] for c in first + second] == [f'new {i}' for i in range(5)]
