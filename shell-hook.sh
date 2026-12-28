@@ -19,6 +19,8 @@ if [[ $- == *i* && -z ${__agl_dir-} ]]; then
     # $1 shell, $2 start in ms, $3 exit code, $4 command
     __agl_write() {
         local now=${EPOCHREALTIME/[^0-9]/}
+        # With noclobber, zsh refuses to append to a file that is not there yet
+        [[ -n ${ZSH_VERSION-} ]] && setopt localoptions clobber
         __agl_on "$1" || return 0
         # The capture process made the folder private; one file per shell, so writes never mix
         printf '%s\0' "$1" "$2" "$((${now:0:13} - $2))" "$3" "$__agl_pwd" "$4" >> "$__agl_dir/shell/$1-$$.commands"

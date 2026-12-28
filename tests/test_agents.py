@@ -67,12 +67,14 @@ def test_ordinary_text_is_kept(text):
                                   'http://x/?user=a&pass=x', 'DB_PASSWORD_PROD=hunter2', 'TOKEN_GITHUB=abc123',
                                   'aws configure set aws_secret_access_key abc', 'redis-cli -h x -a hunter2',
                                   'openssl rsa -in k.pem -passin pass:hunter2', 'curl \\\r\n -u me:pw x',
+                                  'cf login -u me -p hunter2', 'crane auth login ghcr.io -u me -p hunter2',
+                                  'docker --config /tmp/c login -u me -p hunter2',
                                   'docker exec db mysql -u root -phunter2', 'curl -u me:pw https://x'])
 def test_more_credentials_are_replaced(text):
     assert filter_sensitive_content(text) == SENSITIVE_PLACEHOLDER
 
 
-@pytest.mark.parametrize('word', ['curl -u =', 'TOKEN_', 'redis-cli ', 'docker login ', 'a-', 'curl ', 'mysql ', 'login ', '4111 ', 'A_KEY_'])
+@pytest.mark.parametrize('word', ['curl -u =', 'TOKEN_', 'redis-cli ', 'docker login ', 'docker ', 'a-', 'curl ', 'mysql ', 'login ', '4111 ', 'A_KEY_'])
 def test_filter_is_fast_on_long_lines(word):
     started = time.process_time()
     filter_sensitive_content(word * (200_000 // len(word)))
@@ -740,6 +742,12 @@ def test_commands_before_a_later_run_of_the_same_one_are_kept(tmp_path):
     # erasedups and history -w: the earlier ls is gone
     history.write_text('make\npwd\ncd project\nrm -rf build\nls\n')
     assert [c['command'] for c in command_logger.read_new_commands()] == ['cd project', 'rm -rf build', 'ls']
+
+
+@pytest.mark.parametrize('shell', ['bash', 'zsh'])
+def test_shell_hook_works_with_noclobber(hooked, tmp_path, shell):
+    run_shell(tmp_path, shell, 'set -o noclobber\necho one\necho two\nexit\n')
+    assert [c['command'] for c in hooked.read_new_commands()][1:] == ['echo one', 'echo two']
 
 
 def test_bash_hook_saves_repeated_commands_when_history_drops_them(hooked, tmp_path):
