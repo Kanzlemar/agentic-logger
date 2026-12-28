@@ -919,3 +919,21 @@ def test_summary_leaves_out_its_own_length(monkeypatch):
     processor = LLMProcessor()
     monkeypatch.setattr(processor, '_call_ollama', lambda prompt, **kwargs: 'Budget is set. (137 characters)')
     assert processor.summarize_content('text') == 'Budget is set.'
+
+
+def test_credentials_in_a_folder_name_are_filtered(app, orchestrator):
+    from datetime import datetime
+    from extensions import db
+    from models_extended import CommandEvent
+    from scrub import scrub
+
+    orchestrator._on_command_event({'command': 'ls folderword', 'timestamp': datetime.utcnow(), 'cwd': '/srv/password=hunter2'})
+    with app.app_context():
+        db.session.add(CommandEvent(command='pwd folderword', working_directory='/srv/password=hunter2'))
+        db.session.commit()
+        scrub(apply=True)
+        saved = CommandEvent.query.filter(CommandEvent.command.like('%folderword')).all()
+        assert [event.working_directory for event in saved] == [SENSITIVE_PLACEHOLDER] * 2
+        for event in saved:
+            db.session.delete(event)
+        db.session.commit()

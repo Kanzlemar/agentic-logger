@@ -75,7 +75,7 @@ def scrub(apply: bool = False) -> dict:
         if _scrub_fields(event, WINDOW_FIELDS):
             found['activity'].append(event.id)
     for event in CommandEvent.query.order_by(CommandEvent.id):
-        if _scrub_fields(event, ('command',)):
+        if _scrub_fields(event, ('command', 'working_directory')):
             # Tags the summary queue made from the command
             metadata = _metadata_dict(event.event_metadata)
             if metadata.pop('command_tags', None) is not None:
