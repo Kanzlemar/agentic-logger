@@ -326,17 +326,18 @@ class EventOrchestrator:
 
     def _cleanup_loop(self):
         last_retention: Optional[float] = None
-        reported, cleaned = None, time.monotonic()
+        reported, cleaned = None, time.time()
         while not self._stop_event.wait(2):
             # The dashboard hears about a pause at once, and every 30 seconds that capture is alive
             state = 'paused' if self.paused() else 'running'
-            due = time.monotonic() - cleaned > 30
+            # By the clock on the wall, which goes on while the laptop sleeps; abs in case it is set back
+            due = abs(time.time() - cleaned) > 30
             if due or state != reported:
                 self.report_status(state)
                 reported = state
             if not due:
                 continue
-            cleaned = time.monotonic()
+            cleaned = time.time()
             try:
                 if RETENTION_DAYS > 0 and (last_retention is None or time.monotonic() - last_retention > 3600):
                     last_retention = time.monotonic()
