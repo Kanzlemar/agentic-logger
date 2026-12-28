@@ -583,3 +583,21 @@ def test_copied_image_is_served_only_from_the_image_folder(app, client, tmp_path
     assert [response.status_code for response in responses] == [200, 404, 404, 404, 404]
     assert responses[0].data == b'png'
     assert responses[0].headers['Cross-Origin-Resource-Policy'] == 'same-origin'
+
+
+def test_clipboard_kinds_can_be_filtered(app, client):
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        if db.engine.dialect.name != 'postgresql':
+            pytest.skip('reads JSON the PostgreSQL way; set TEST_DATABASE_URL')
+        db.session.add_all([
+            ClipboardEvent(raw_content='kind url', content_type='url', event_metadata={'content': {'is_url': True}}),
+            ClipboardEvent(raw_content='kind text', content_type='text', event_metadata={'content': {}}),
+            ClipboardEvent(raw_content='kind image', content_type='image', event_metadata=None)])
+        db.session.commit()
+
+    for kind in ('url', 'text', 'image'):
+        found = client.get(f'/api/clipboard?content_type={kind}&search=kind').get_json()['data']
+        assert [event['raw_content'] for event in found] == [f'kind {kind}']
