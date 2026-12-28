@@ -41,7 +41,7 @@ SENSITIVE_PATTERNS = [
         r"|npm_[a-z0-9]{36}|(?-i:hf_[a-zA-Z0-9]{30,})|(?-i:SG\.[\w-]{16,}\.[\w-]{16,})|pypi-[a-z0-9_-]{50,})",
         r"\beyJ[a-z0-9_-]{8,}\.eyJ[a-z0-9_-]{8,}\.",  # JSON web token
         r"\b[a-z][a-z0-9+.-]{0,30}://[^\s:/@]*:[^\s/@]+@",  # user:password@ in a URL
-        r"\b(curl|wget)\b.{0,2000}\s(-u|--user)[\s=]*\S+:\S+",  # curl -u user:password, not docker -u 1000:1000
+        r"\b(curl|wget)\b.{0,300}\s(-u|--user)[\s=]*\S+:\S+",  # curl -u user:password, not docker -u 1000:1000
     )
 ]
 
