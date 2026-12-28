@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+cd "$(dirname "$0")"
 
 # Setup script for agentic logger
 
@@ -18,13 +19,7 @@ fi
 
 echo "✅ Docker found"
 
-# With sudo, files still belong to the person who ran it, and in their home
-AS_USER=()
-if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != root ]; then
-    AS_USER=(sudo -u "$SUDO_USER")
-    HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-    export HOME
-fi
+source ./sudo-user.sh
 
 # Copy env file if not exists
 if [ ! -f .env ]; then
