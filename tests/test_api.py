@@ -804,3 +804,11 @@ def test_commands_of_the_same_second_keep_their_order(app, client):
         with app.app_context():
             CommandEvent.query.filter(CommandEvent.command.like('sametime%')).delete(synchronize_session=False)
             db.session.commit()
+
+
+def test_an_allowed_page_may_be_written_with_a_slash(monkeypatch):
+    from app import create_app
+    monkeypatch.setenv('CORS_ORIGINS', 'http://localhost:3000/')
+    client = create_app('testing').test_client()
+    assert client.post('/api/search', json={}, headers={'Origin': 'http://localhost:3000'}).status_code == 400
+    assert client.post('/api/search', json={}, headers={'Origin': 'http://elsewhere'}).status_code == 403

@@ -1282,3 +1282,25 @@ def test_tesseract_without_english_is_reported_at_the_start(monkeypatch, capsys,
         command, 0, 'List of available languages in "/usr/share/tessdata/" (2):\n' + languages, ''))
     assert OCRAgent().tesseract_available is readable
     assert ('not saved' in capsys.readouterr().out) is not readable
+
+
+@pytest.mark.parametrize('env, code, expected', [
+    ({'EXCLUDE_WINDOWS': 'KeePassXC, My Bank'}, '''from agents.orchestrator import is_excluded
+print([is_excluded({'window_title': title}) for title in ('x - Private Browsing', 'keepassxc', 'my bank', 'notes')])''',
+     '[True, True, True, False]'),
+    ({'EXCLUDE_WINDOWS': ''}, '''from agents.orchestrator import is_excluded
+print(is_excluded({'window_title': '[InPrivate] page'}), is_excluded({'window_title': 'notes'}))''', 'True False'),
+    ({'IMAGE_DIR': '$HOME/my shots'}, 'from agents.ocr_agent import IMAGE_DIR; print(IMAGE_DIR)', '/home/me/my shots'),
+    ({'OLLAMA_URL': '10.0.0.5:11434/', 'OLLAMA_MODEL': ''}, '''import llm_processor
+from agents.llm_processor import OLLAMA_URL, OLLAMA_MODEL
+print(OLLAMA_URL, OLLAMA_MODEL, llm_processor.OLLAMA_URL)''',
+     'http://10.0.0.5:11434 qwen3.5:4b http://10.0.0.5:11434'),
+    ({'OLLAMA_URL': ''}, 'from agents.llm_processor import OLLAMA_URL; print(OLLAMA_URL)', 'http://localhost:11434'),
+])
+def test_settings_as_people_type_them(env, code, expected):
+    import subprocess
+    import sys
+    done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60,
+                          cwd=os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend'),
+                          env={'PATH': os.environ['PATH'], 'HOME': '/home/me', 'PYTHONDONTWRITEBYTECODE': '1', **env})
+    assert done.stdout.strip() == expected, done.stderr

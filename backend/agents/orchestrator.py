@@ -42,9 +42,10 @@ try:
 except ValueError:
     raise SystemExit("❌ RETENTION_DAYS in .env must be a whole number of days, 0 keeps everything") from None
 
-# Nothing is saved from windows with one of these words in their title or app name
-EXCLUDE_WINDOWS = [word.strip().lower() for word in os.getenv(
-    'EXCLUDE_WINDOWS', 'Private Browsing,Incognito,InPrivate').split(',') if word.strip()]
+# Nothing is saved from windows with one of these words in their title or app name. The user's own words come on
+# top, so naming a password manager does not switch private browser windows back on
+EXCLUDE_WINDOWS = ['private browsing', 'incognito', 'inprivate'] + [
+    word.strip().lower() for word in os.getenv('EXCLUDE_WINDOWS', '').split(',') if word.strip()]
 
 
 def is_excluded(window: Optional[Dict[str, Any]]) -> bool:
