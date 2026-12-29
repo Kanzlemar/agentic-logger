@@ -190,11 +190,11 @@ class EventOrchestrator:
             'python_version': platform.python_version(),
         }
 
-    @staticmethod
-    def _system_state() -> Dict[str, Any]:
+    def _system_state(self) -> Dict[str, Any]:
         try:
             return {
-                'cpu_percent': psutil.cpu_percent(interval=0.1),
+                # Measuring takes this long for each event; hundreds of commands may have to be saved before a stop
+                'cpu_percent': psutil.cpu_percent(interval=0.1 if self.running else None),
                 'memory_percent': psutil.virtual_memory().percent,
                 'disk_percent': psutil.disk_usage('/').percent,
                 'process_count': len(psutil.pids()),

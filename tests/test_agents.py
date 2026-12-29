@@ -1745,3 +1745,11 @@ def test_stopping_saves_the_commands_already_read(logger):
     assert saving.wait(5)
     command_logger.stop()
     assert saved == ['echo one', 'echo two']
+
+
+def test_events_saved_during_a_stop_do_not_wait_to_measure_the_cpu(orchestrator, monkeypatch):
+    waits = []
+    monkeypatch.setattr('agents.orchestrator.psutil.cpu_percent', lambda interval: waits.append(interval) or 1.0)
+    for orchestrator.running in (True, False):
+        assert orchestrator._system_state()['cpu_percent'] == 1.0
+    assert waits == [0.1, None]
