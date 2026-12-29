@@ -101,7 +101,7 @@ flowchart LR
 
 The dashboard refreshes itself every 10 seconds, and says at the top when capture is paused or not running. Copy anything back with one click, filter a list by text or kind, or show only the commands that failed.
 
-Search in two ways: press Enter to search the clipboard by meaning, or Shift+Enter to find exact words in copies, windows and commands.
+Search in two ways: press Enter to search the clipboard by meaning, or Shift+Enter to find exact words in copies, windows and commands. Searching by meaning compares every copy, which takes about a second for each 5,000.
 
 Open any event and choose **Around this moment** to see what you copied, looked at and ran in the 10 minutes before and after it, for example the page and the error that led to a fix.
 
