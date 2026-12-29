@@ -82,9 +82,6 @@ class ClipboardWatcher:
             except (subprocess.SubprocessError, OSError):
                 pass
 
-        if wayland and shutil.which('wl-paste'):
-            return 'wl-clipboard'
-
         if sys.platform != 'linux' and importlib.util.find_spec('pyperclip'):
             return 'pyperclip'
 
@@ -92,13 +89,13 @@ class ClipboardWatcher:
 
     @staticmethod
     def _wl_paste_needs_no_focus() -> bool:
-        """False on GNOME, where wl-paste would take the focus for each check. Its watch mode ends there at once, and
-        elsewhere reports the current copy at once"""
+        """False on GNOME, where wl-paste would take the focus for each check. Its watch mode ends there at once;
+        elsewhere it reports the current copy, or older versions wait for the first one"""
         with subprocess.Popen(['wl-paste', '--watch', 'echo'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as watch:
             assert watch.stdout
-            answered = bool(select.select([watch.stdout], [], [], 5)[0]) and watch.stdout.read(1) != b''
+            ended = bool(select.select([watch.stdout], [], [], 5)[0]) and watch.stdout.read(1) == b''
             watch.kill()
-        return answered
+        return not ended
 
     def _list_targets(self) -> Optional[list]:
         """Formats the current copy is offered in; empty where formats are not known, None when listing failed"""
@@ -252,7 +249,8 @@ class ClipboardWatcher:
             return
         
         if self.platform == 'none':
-            print("Warning: No clipboard manager detected. Clipboard watching disabled.")
+            print("Warning: No clipboard manager detected. Clipboard watching disabled. Install xclip (X11, GNOME) "
+                  "or wl-clipboard (other Wayland desktops).")
             return
         
         self._skip_current_copy()
