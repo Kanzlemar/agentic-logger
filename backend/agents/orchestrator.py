@@ -202,24 +202,13 @@ class EventOrchestrator:
         except Exception as e:
             return {'error': str(e)}
 
-    @staticmethod
-    def _is_valid_json(content: str) -> bool:
-        # A number or a word like true is valid JSON too, but nobody calls it that
-        if not content.lstrip().startswith(('{', '[')):
-            return False
-        try:
-            json.loads(content)
-            return True
-        except (ValueError, RecursionError):  # The second for thousands of brackets inside each other
-            return False
-
     def _content_metadata(self, content: str) -> Dict[str, Any]:
         return {
             'content_length': len(content),
             'content_hash': hashlib.sha256(content.encode()).hexdigest(),
             'is_url': content.strip().startswith(('http://', 'https://', 'ftp://')),
-            'is_code': any(keyword in content.lower() for keyword in ['def ', 'class ', 'function ', 'import ', '<?php']),
-            'is_json': self._is_valid_json(content),
+            'is_code': ClipboardEventExtractor.is_code(content),
+            'is_json': ClipboardEventExtractor.is_json(content),
             'line_count': len(content.split('\n')),
             'word_count': len(content.split()),
             'has_code_patterns': any(char in content for char in '{}()[]'),
