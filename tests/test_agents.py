@@ -1902,3 +1902,17 @@ def test_bash_hook_keeps_exit_codes_after_loading_the_settings_again(hooked, tmp
     run_shell(tmp_path, 'bash', f'false\n{reload}\n(exit 3)\n{reload}\n(exit 4)\nnosuch\nexit\n', before=setting)
     codes = [(c['command'], c['exit_code']) for c in hooked.read_new_commands() if c['command'] != reload]
     assert codes == [('false', 1), ('(exit 3)', 3), ('(exit 4)', 4), ('nosuch', 127)]
+
+
+@pytest.mark.parametrize('tool', [
+    # As direnv and bash-preexec look for themselves
+    'P=";$PROMPT_COMMAND;"; [[ $P == *";tool;"* ]] || PROMPT_COMMAND="tool${PROMPT_COMMAND:+;$PROMPT_COMMAND}"',
+    '[[ -n $loaded ]] || PROMPT_COMMAND=("__bp_precmd_invoke_cmd" "${PROMPT_COMMAND[@]}" "tool"); loaded=1',
+])
+def test_bash_hook_gets_along_with_other_tools_after_loading_the_settings_again(hooked, tmp_path, tool):
+    reload = 'source ~/.bashrc\n'
+    shown = run_shell(tmp_path, 'bash', f'{reload * 5}(exit 3)\necho "[${{PROMPT_COMMAND[*]}}]" "last=${{PROMPT_COMMAND[-1]}}"\nexit\n',
+                      before='tool() { return $?; }; __bp_precmd_invoke_cmd() { return $?; }\n' + tool)
+    assert ('(exit 3)', 3) in [(c['command'], c['exit_code']) for c in hooked.read_new_commands()]
+    commands = shown.rpartition('\n[')[2] if '\n[' in shown else shown.rpartition('[$')[2]
+    assert commands.count('tool') <= 3
