@@ -59,7 +59,7 @@ PRIVATE_FIREFOX = [
 # Nothing is saved from windows with one of these words in their title or app name. The user's own words come on
 # top, so naming a password manager does not switch private browser windows back on
 EXCLUDE_WINDOWS = PRIVATE_FIREFOX + ['incognito', 'inprivate'] + [
-    word for entry in os.getenv('EXCLUDE_WINDOWS', '').split(',') if (word := entry.strip(' \t"\'').lower())]
+    word for entry in os.getenv('EXCLUDE_WINDOWS', '').split(',') if (word := entry.strip().strip('"\'').strip().lower())]
 
 
 # Events kept in memory while the database is away

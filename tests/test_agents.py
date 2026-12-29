@@ -1316,6 +1316,8 @@ print([is_excluded({'window_title': title}) for title in ('x - Private Browsing'
      '[True, True, True, False]'),
     ({'EXCLUDE_WINDOWS': 'KeePassXC,"My Bank", \'Notes\', ""'}, '''from agents.orchestrator import is_excluded
 print([is_excluded({'window_title': title}) for title in ('my bank - x', 'notes', 'mail')])''', '[True, True, False]'),
+    ({'EXCLUDE_WINDOWS': 'KeePassXC,\nMy Bank,\xa0Notes'}, '''from agents.orchestrator import is_excluded
+print([is_excluded({'window_title': title}) for title in ('my bank - x', 'notes', 'mail')])''', '[True, True, False]'),
     ({'EXCLUDE_WINDOWS': ''}, '''from agents.orchestrator import is_excluded
 print(is_excluded({'window_title': '[InPrivate] page'}), is_excluded({'window_title': 'notes'}))''', 'True False'),
     ({'IMAGE_DIR': '$HOME/my shots'}, 'from agents.ocr_agent import IMAGE_DIR; print(IMAGE_DIR)', '/home/me/my shots'),
