@@ -2149,6 +2149,23 @@ esac
         watcher.stop()
 
 
+def test_a_program_that_hangs_on_wayland_does_not_hold_up_later_copies(monkeypatch, tmp_path):
+    from agents.clipboard_watcher import ClipboardWatcher
+
+    # Like the real one, it runs the command for one copy after the other. Here nobody ever finishes the first copy
+    (tmp_path / 'wl-paste').write_text('#!/bin/bash\nshift; "$@" < <(exec sleep 5); echo next | "$@"; exec sleep 5\n')
+    (tmp_path / 'timeout').write_text(f'#!/bin/sh\nshift; exec {shutil.which("timeout")} 0.3 "$@"\n')
+    for name in ('wl-paste', 'timeout'):
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.setenv('PATH', f'{tmp_path}:{os.environ["PATH"]}')
+    monkeypatch.setenv('WAYLAND_DISPLAY', 'wayland-0')
+    watcher = ClipboardWatcher()
+    try:
+        assert wait_for(lambda: watcher._copied_at([]) == b'1')
+    finally:
+        watcher.stop()
+
+
 def test_a_password_stays_unsaved_when_its_manager_closes(monkeypatch):
     import subprocess
     from agents.clipboard_watcher import ClipboardWatcher
