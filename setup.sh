@@ -31,7 +31,7 @@ echo "✅ Environment configured"
 
 # Folders shared with the containers. Made here, because Docker would make them owned by root
 IMAGES=$(./image-folder.sh)
-"${AS_USER[@]}" mkdir -p logs backend/logs "$IMAGES"
+"${AS_USER[@]}" mkdir -p logs backend/logs frontend/node_modules "$IMAGES"
 
 echo "✅ Directories created"
 
