@@ -193,6 +193,8 @@ def main():
         print("\n🛑 Stopping agents...")
         if orchestrator:
             orchestrator.stop()
+            sys.stdout.flush()
+            os._exit(0)  # All is saved. Python's own exit crashes when the search model is still at work in its thread
 
 
 if __name__ == '__main__':
