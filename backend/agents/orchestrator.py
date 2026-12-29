@@ -178,19 +178,21 @@ class EventOrchestrator:
         return os.path.exists(PAUSE_FILE)
 
     @staticmethod
-    def last_pause() -> Tuple[float, float]:
-        """When the last pause began and ended, as ./capture.sh resume left it"""
+    def past_pauses() -> list[Tuple[int, int]]:
+        """When each pause began and ended, as ./capture.sh resume wrote them down in whole seconds"""
         try:
-            began, ended = os.path.getmtime(f'{PAUSE_FILE}-from'), os.path.getmtime(f'{PAUSE_FILE}-until')
-        except OSError:
-            return 0, 0
+            with open(f'{PAUSE_FILE}-times') as f:
+                pauses = [(int(began), int(ended)) for began, ended in map(str.split, f)]
+        except (OSError, ValueError):
+            return []
         # An end still to come means the clock was set back; going by it would drop everything until then
-        return (began, ended) if ended <= time.time() else (0, 0)
+        return [(began, ended + 1) for began, ended in pauses if ended <= time.time()]
 
     def _on_clipboard_event(self, clipboard_data: Dict[str, Any]):
         """Handle clipboard change event"""
         # Reading a big image can take longer than resume waits; the next copy seen may then be from the pause
-        if self.paused() or self.clipboard_watcher.previous_check < self.last_pause()[1]:
+        ended = max((ended for _, ended in self.past_pauses()), default=0)
+        if self.paused() or self.clipboard_watcher.previous_check < ended:
             return
         print(f"\n📋 Clipboard Event: {clipboard_data['type']}")
 
@@ -421,8 +423,7 @@ class EventOrchestrator:
         """Handle command execution event"""
         # A long command started during a pause arrives when it ends, maybe after the pause. Times are whole seconds
         started = command_data['timestamp'].replace(tzinfo=timezone.utc).timestamp()
-        pause_began, pause_ended = self.last_pause()
-        if self.paused() or int(pause_began) <= started < pause_ended:
+        if self.paused() or any(began <= started < ended for began, ended in self.past_pauses()):
             return
         command = filter_sensitive_content(command_data['command'])
         print("\n💻 Command")
