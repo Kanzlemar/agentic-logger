@@ -911,6 +911,21 @@ def test_missing_summaries_are_queued_once_ollama_is_there(app, orchestrator, mo
     assert ollama(available=False)
     # A summary that fails with Ollama there gets three tries, not endless ones
     assert [ollama(available=True) for _ in range(3)] == [True, True, False]
+    # but more later: it may have been Ollama's fault
+    times, last = orchestrator.ollama_failed[event_id]
+    orchestrator.ollama_failed[event_id] = times, last - 3601
+    orchestrator.queue_missing_summaries()
+    assert orchestrator.analysis_queue.get_nowait() and not orchestrator.analysis_queue.task_done()
+    assert not ollama(available=True)  # The fourth failure: two hours now
+    orchestrator.ollama_failed.clear()
+    # Only the tags failed: they are asked for again, and the summary stays
+    monkeypatch.setattr(orchestrator.llm_processor, '_call_ollama', lambda prompt, **k: None if 'tags' in prompt else 'Sum')
+    assert ollama(available=True)
+    monkeypatch.setattr(orchestrator.llm_processor, '_call_ollama', lambda prompt, **k: '[]' if 'tags' in prompt else 'New')
+    assert not ollama(available=True)  # No tags is an answer too
+    with app.app_context():
+        saved_event = db.session.get(ClipboardEvent, event_id)
+        assert (saved_event.processed_summary, saved_event.tags) == ('Sum', '')
 
     with app.app_context():
         for saved in (event_id, old_id):
