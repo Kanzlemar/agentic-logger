@@ -2274,3 +2274,26 @@ def test_a_new_copy_gets_its_embedding_without_waiting_for_ollama(app, orchestra
         for copy in copies:
             db.session.delete(copy)
         db.session.commit()
+
+
+def test_a_copy_from_before_the_start_stays_out_when_its_program_hangs_at_the_start(monkeypatch):
+    import subprocess
+    from agents.clipboard_watcher import ClipboardWatcher
+
+    seen = []
+    watcher = ClipboardWatcher(on_change_callback=lambda copy: seen.append(copy['content']))
+    watcher.platform = 'xclip'
+    copy = [None]
+
+    def xclip(command, **kwargs):
+        if copy[0] is None:
+            raise subprocess.TimeoutExpired(command, 2)
+        return subprocess.CompletedProcess(command, 0, 'UTF8_STRING' if 'TARGETS' in command else copy[0], '')
+
+    monkeypatch.setattr(subprocess, 'run', xclip)
+    monkeypatch.setattr(watcher, '_watch_loop', lambda: None)
+    watcher.start()
+    for copy[0] in (None, 'copied in a pause', 'copied in a pause', 'a new copy'):
+        watcher._check_clipboard()
+    watcher.stop()
+    assert seen == ['a new copy']
