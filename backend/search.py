@@ -41,7 +41,7 @@ def semantic_search(query: str, limit: int = 20, min_similarity: float = 0.0):
             ranked.append((similarity, event_id))
     ranked.sort(reverse=True)
 
-    # A text copied many times counts once, with its latest copy, or it would fill the whole result
+    # A text or picture copied many times counts once, with its latest copy, or it would fill the whole result
     found: dict = {}
     for start in range(0, len(ranked), 100):
         part = ranked[start:start + 100]
@@ -50,7 +50,8 @@ def semantic_search(query: str, limit: int = 20, min_similarity: float = 0.0):
         for similarity, event_id in part:
             # An event deleted between the two queries is left out
             if event_id in events and len(found) < limit:
-                found.setdefault(events[event_id].raw_content, (events[event_id], similarity))
+                event = events[event_id]
+                found.setdefault(event.image_path or event.raw_content, (event, similarity))
         if len(found) == limit:
             break
     return [{'event': event.to_dict(), 'similarity': similarity} for event, similarity in found.values()]
