@@ -298,8 +298,9 @@ class EventOrchestrator:
         if self.paused() or self.clipboard_watcher.previous_check < resumed:
             return
         window = self.activity_watcher.get_current()
-        # Many people copy and switch away before the clipboard is checked
-        if any(map(is_excluded, [window, *self.activity_watcher.recently_seen()])):
+        # Many people copy and switch away before the clipboard is checked, which takes longer after a very big copy
+        unchecked = time.time() - self.clipboard_watcher.previous_check
+        if any(map(is_excluded, [window, *self.activity_watcher.recently_seen(unchecked)])):
             return
         print(f"\n📋 Clipboard Event: {clipboard_data['type']}")
 

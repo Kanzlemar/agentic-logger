@@ -1588,7 +1588,7 @@ def test_a_window_title_that_is_not_utf8_is_read(monkeypatch, tmp_path):
     xdotool.chmod(0o755)
     monkeypatch.setenv('PATH', f"{tmp_path}:{os.environ['PATH']}")
     window = ActivityWatcher()._read_x11_window()
-    assert window and window[0] == 'My Bank \ufffdbersicht'
+    assert window and window[0] == 'My Bank Übersicht'
 
 
 def test_bash_hook_keeps_a_pasted_block_apart_when_history_drops_old_repeats(hooked, tmp_path):
@@ -2164,6 +2164,27 @@ def test_a_program_that_hangs_on_wayland_does_not_hold_up_later_copies(monkeypat
         assert wait_for(lambda: watcher._copied_at([]) == b'1')
     finally:
         watcher.stop()
+
+
+def test_a_wayland_copy_is_reported_before_its_program_has_answered(monkeypatch, tmp_path):
+    from agents.clipboard_watcher import ClipboardWatcher
+
+    (tmp_path / 'wl-paste').write_text('#!/bin/bash\nshift; "$@" < <(exec sleep 5)\n')
+    (tmp_path / 'wl-paste').chmod(0o755)
+    monkeypatch.setenv('PATH', f'{tmp_path}:{os.environ["PATH"]}')
+    monkeypatch.setenv('WAYLAND_DISPLAY', 'wayland-0')
+    began = time.monotonic()
+    watcher = ClipboardWatcher()
+    watcher.stop()
+    assert watcher.platform == 'wl-clipboard' and time.monotonic() - began < 3
+
+
+def test_an_excluded_window_counts_for_all_of_a_long_clipboard_check(app, orchestrator, monkeypatch):
+    watcher = orchestrator.activity_watcher
+    monkeypatch.setattr(orchestrator, '_process_text_event', lambda *args: pytest.fail('saved'))
+    watcher._seen = [(time.monotonic() - 20, {'window_title': 'x - Private Browsing', 'application': 'Firefox'})]
+    orchestrator.clipboard_watcher.previous_check = time.time() - 18
+    orchestrator._on_clipboard_event({'type': 'text', 'content': 'copied there during the check'})
 
 
 def test_a_password_stays_unsaved_when_its_manager_closes(monkeypatch):
