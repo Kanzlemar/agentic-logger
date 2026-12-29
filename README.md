@@ -99,7 +99,7 @@ flowchart LR
     G --> H[React dashboard]
 ```
 
-The dashboard refreshes itself every 10 seconds, and says at the top when capture is paused or not running. Copy anything back with one click, also pictures, filter a list by text, app or kind, or show only the commands that failed.
+The dashboard refreshes itself every 10 seconds, and says at the top when capture is paused or not running. Copy anything back with one click, also pictures, filter a list by text, app or kind, or show only the commands that failed. What counts as code is a guess from how its lines look.
 
 Search in two ways: press Enter to search the clipboard by meaning, or Shift+Enter to find exact words in copies, windows and commands. Searching by meaning compares every copy, which takes about a second for each 5,000.
 
