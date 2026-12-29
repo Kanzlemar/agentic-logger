@@ -2364,3 +2364,19 @@ def test_a_copy_from_before_the_start_stays_out_when_its_program_hangs_at_the_st
         watcher._check_clipboard()
     watcher.stop()
     assert seen == ['a new copy']
+
+
+def test_a_picture_that_does_not_fit_on_the_disk_leaves_the_space_free(monkeypatch, tmp_path):
+    import errno
+    from agents import ocr_agent
+
+    def full_disk(fd, mode):
+        os.write(fd, b'half')
+        os.close(fd)
+        raise OSError(errno.ENOSPC, 'No space left on device')
+
+    monkeypatch.setattr(ocr_agent, 'IMAGE_DIR', str(tmp_path))
+    monkeypatch.setattr(ocr_agent.os, 'fdopen', full_disk)
+    with pytest.raises(OSError):
+        ocr_agent.OCRAgent._store_image(b'a big picture')
+    assert [path.stat().st_size for path in tmp_path.glob('*.png')] == [0]
