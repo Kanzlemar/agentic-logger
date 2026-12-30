@@ -2404,3 +2404,15 @@ def test_a_copy_is_left_out_when_its_window_may_have_gone_unseen(orchestrator, m
     orchestrator.clipboard_watcher.previous_check = time.time() - unchecked
     orchestrator._on_clipboard_event({'type': 'text', 'content': 'a copy'})
     assert done == ['a copy'] * saved
+
+
+def test_only_the_start_of_a_big_copy_goes_to_the_search_model():
+    from types import SimpleNamespace
+    import numpy
+    from agents.llm_processor import LLMProcessor
+
+    given = []
+    processor = LLMProcessor()
+    processor.embedding_model = SimpleNamespace(encode=lambda texts: given.extend(texts) or numpy.array([[1.0]]))
+    assert processor.generate_embedding(' ' * 20_000 + 'start ' + 'x' * 1_000_000) == [1.0]
+    assert given[0].startswith('start x') and len(given[0]) == 10_000
