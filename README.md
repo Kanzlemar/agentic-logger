@@ -91,7 +91,7 @@ The times matter. When capture cannot tell whether a command is new, ran during 
 - After a pause, commands without a time (and in bash those of several lines) are not saved from any terminal until those that were open during it are closed. The terminal of a container that runs under your own user counts too.
 - A bash without times does not say which lines belong together, so of a command of several lines the indented ones are not saved. The other way round, only the lines that start with a space are left out of a command you typed with a space in front. The hook, or `HISTCONTROL=ignoreboth`, leaves out all of it.
 - zsh with `HIST_REDUCE_BLANKS` takes the space in front away before it writes the history, so set `HIST_IGNORE_SPACE` too, or use the hook.
-- When a shell drops duplicates from its history file (`HIST_IGNORE_ALL_DUPS`, or `erasedups` with `history -w`), commands it writes in that moment are not saved. Use the hook there.
+- When a shell drops duplicates from its history file (`HIST_IGNORE_ALL_DUPS`, or `erasedups` with `history -w`), commands it writes in that moment are not saved. With the `~/.zshrc` that zsh suggests on Debian (`histignorealldups`) that was a quarter of the commands in a test. Use the hook there.
 - zsh with `SHARE_HISTORY` alone rewrites its history file when a terminal exits, and the last commands before that are not saved. Add `EXTENDED_HISTORY`, or use the hook.
 - A session about as long as the history limit (500 commands in plain bash, 1000 in Fedora or after zsh's first-run questions) is not saved when the shell writes it only at its exit. Save each command right away as above, or raise the limit.
 
