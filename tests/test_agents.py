@@ -108,7 +108,7 @@ def test_ordinary_text_is_kept(text):
                                   'whsec_' + 'a1B2' * 6, 'AGE-SECRET-KEY-1' + 'Q' * 58, '123456789:AA' + 'x' * 33,
                                   'https://hooks.slack.com/' + 'services/T0000/B0000/abc',
                                   'https://x.blob.core.windows.net/c?sv=1&sig=' + 'a1B2' * 6 + '%3D',
-                                  '-----BEGIN PGP PRIVATE KEY BLOCK-----',
+                                  '-----BEGIN PGP PRIVATE KEY BLOCK-----', 'PuTTY-User-Key-File-3: ssh-rsa\nPrivate-Lines: 1\nAAAA',
                                   'echo hunter2 | docker login -u me --password-stdin',
                                   "printf '%s' 'hunter2' | podman login ghcr.io -u me --password-stdin",
                                   'echo -n hunter2 | gpg --batch --passphrase-fd 0 -d a.gpg',
@@ -2428,7 +2428,7 @@ def test_only_the_start_of_a_big_copy_goes_to_the_search_model():
     assert given[0].startswith('start x') and len(given[0]) == 10_000
 
 
-@pytest.mark.parametrize('downloaded, loads', [(True, [True]), (False, [True, False])])
+@pytest.mark.parametrize('downloaded, loads', [(256, [True]), (512, [True, False]), (None, [True, False])])
 def test_a_downloaded_search_model_is_loaded_without_asking_the_network(monkeypatch, downloaded, loads):
     from types import SimpleNamespace
     import numpy
@@ -2440,7 +2440,7 @@ def test_a_downloaded_search_model_is_loaded_without_asking_the_network(monkeypa
         asked.append(local_files_only)
         if local_files_only and not downloaded:
             raise OSError('not in the cache')
-        return SimpleNamespace(encode=lambda texts: numpy.array([[1.0]]))
+        return SimpleNamespace(encode=lambda texts: numpy.array([[1.0]]), max_seq_length=downloaded)
 
     monkeypatch.setitem(sys.modules, 'sentence_transformers', SimpleNamespace(SentenceTransformer=load))
     processor = LLMProcessor()
