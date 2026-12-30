@@ -7,13 +7,18 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       - REACT_APP_API_URL=http://localhost:8000
-      - REACT_APP_WS_URL=ws://localhost:8000/ws
     volumes:
       - ./frontend:/app
+      # Its own, or the one on the host would belong to root and hold packages for another system
+      - frontend_modules:/app/node_modules
     working_dir: /app
     command: sh -c "npm install && npm start -- --host"
+    restart: unless-stopped
     depends_on:
       - backend
+    # On Fedora and others SELinux would keep the container from reading the folders of this repo
+    security_opt:
+      - label=disable
     networks:
       - agentic-network
 
@@ -27,7 +32,8 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       - FLASK_ENV=production
-      - POSTGRES_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/agentic_logger
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       - TRUSTED_HOSTS=${TRUSTED_HOSTS:-localhost,127.0.0.1}
       - WORKERS=1
@@ -40,7 +46,16 @@ services:
     volumes:
       - ./backend:/app
       - ./logs:/app/logs
-      - huggingface_cache:/root/.cache/huggingface
+      - huggingface_cache:/cache/huggingface
+      # Copied images, saved by ./capture.sh, so the dashboard can show them
+      - type: bind
+        source: ${IMAGE_DIR:-~/.local/share/agentic_logger/images}
+        target: /images
+        bind:
+          create_host_path: false  # Docker would make it owned by root; ./setup.sh makes it
+    # On Fedora and others SELinux would keep the container from reading the folders of this repo
+    security_opt:
+      - label=disable
     networks:
       - agentic-network
     healthcheck:
@@ -54,6 +69,7 @@ services:
   postgres:
     image: postgres:15-alpine
     container_name: agentic-logger-postgres
+    restart: unless-stopped
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
@@ -63,6 +79,9 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql
+    # On Fedora and others SELinux would keep the container from reading the folders of this repo
+    security_opt:
+      - label=disable
     networks:
       - agentic-network
     healthcheck:
@@ -74,6 +93,7 @@ services:
 volumes:
   postgres_data:
   huggingface_cache:
+  frontend_modules:
 
 networks:
   agentic-network:

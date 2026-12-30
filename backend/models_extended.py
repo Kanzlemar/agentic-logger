@@ -15,9 +15,15 @@ from sqlalchemy import String, Text, DateTime, Integer, Float, ForeignKey, JSON,
 SCHEMA_UPGRADES = [
     "ALTER TABLE clipboard_events ADD COLUMN IF NOT EXISTS embedding JSON",
     "ALTER TABLE clipboard_events ADD COLUMN IF NOT EXISTS event_metadata JSON",
-    "ALTER TABLE clipboard_events ALTER COLUMN tags TYPE VARCHAR(1000) USING tags::text",
+    # Only when needed: it rewrites the whole table
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+    "AND table_name = 'clipboard_events' AND column_name = 'tags' AND character_maximum_length = 1000) THEN "
+    "ALTER TABLE clipboard_events ALTER COLUMN tags TYPE VARCHAR(1000) USING tags::text; END IF; END $$",
+    "CREATE TABLE IF NOT EXISTS capture_status (id INTEGER PRIMARY KEY, state VARCHAR(20) NOT NULL, "
+    "seen_at TIMESTAMP NOT NULL)",
     "CREATE TABLE IF NOT EXISTS deleted_images (id SERIAL PRIMARY KEY, path VARCHAR(500) NOT NULL, "
     "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE INDEX IF NOT EXISTS idx_ocr_clipboard_event ON ocr_results(clipboard_event_id)",
     "UPDATE clipboard_events SET event_metadata = (event_metadata #>> '{}')::json "
     "WHERE json_typeof(event_metadata) = 'string'",
 ]
@@ -115,7 +121,7 @@ class OCRResult(db.Model):
     __tablename__ = 'ocr_results'
     
     id = db.Column(Integer, primary_key=True)
-    clipboard_event_id = db.Column(Integer, ForeignKey('clipboard_events.id', ondelete='CASCADE'))
+    clipboard_event_id = db.Column(Integer, ForeignKey('clipboard_events.id', ondelete='CASCADE'), index=True)
     extracted_text = db.Column(Text)
     confidence = db.Column(Float)
     timestamp = db.Column(DateTime, default=datetime.utcnow, index=True)
@@ -129,3 +135,12 @@ class DeletedImage(db.Model):
     id = db.Column(Integer, primary_key=True)
     path = db.Column(String(500), nullable=False)
     created_at = db.Column(DateTime, default=datetime.utcnow)
+
+
+class CaptureStatus(db.Model):
+    """What the capture process last said about itself, in one row"""
+    __tablename__ = 'capture_status'
+
+    id = db.Column(Integer, primary_key=True, autoincrement=False)
+    state = db.Column(String(20), nullable=False)
+    seen_at = db.Column(DateTime, nullable=False)

@@ -1,3 +1,7 @@
+import os
+import pytest
+
+
 def test_health(client):
     assert client.get('/health').status_code == 200
 
@@ -223,6 +227,25 @@ def test_image_outside_the_image_folder_is_never_removed(app, tmp_path, monkeypa
         assert DeletedImage.query.count() == 0
 
 
+def test_images_are_removed_by_name_after_a_move_to_another_machine(app, tmp_path, monkeypatch):
+    from agents import ocr_agent
+    from extensions import db
+    from images import remove_deleted_images
+    from models_extended import ClipboardEvent, DeletedImage
+
+    monkeypatch.setattr(ocr_agent, 'IMAGE_DIR', str(tmp_path))
+    for name in ('gone.png', 'used.png'):
+        (tmp_path / name).write_bytes(b'png')
+    with app.app_context():
+        event = ClipboardEvent(raw_content='still here', image_path='/home/old/images/used.png')
+        db.session.add_all([event, DeletedImage(path='/home/old/images/gone.png'), DeletedImage(path='/other/used.png')])
+        db.session.commit()
+        remove_deleted_images()
+        db.session.delete(event)
+        db.session.commit()
+    assert sorted(os.listdir(tmp_path)) == ['used.png']
+
+
 def test_old_events_are_removed_after_retention_days(app, tmp_path, monkeypatch):
     from datetime import datetime, timedelta
     from agents import ocr_agent
@@ -347,6 +370,23 @@ def test_comma_settings_allow_spaces(monkeypatch):
     assert env_list('TRUSTED_HOSTS', 'x') == ['localhost', '127.0.0.1']
     monkeypatch.setenv('TRUSTED_HOSTS', '')
     assert env_list('TRUSTED_HOSTS', 'a,b') == ['a', 'b']
+
+
+def test_scrub_finds_misread_keys_only_in_pictures(app, tmp_path):
+    from extensions import db
+    from models_extended import ClipboardEvent
+    from scrub import scrub
+
+    with app.app_context():
+        text = 'glpat -aB3dE5f67hI9'  # Too short for a real one
+        rows = [ClipboardEvent(raw_content=text, image_path=str(tmp_path / 'key.png')), ClipboardEvent(raw_content=text)]
+        db.session.add_all(rows)
+        db.session.commit()
+        found = scrub()['clipboard']
+        assert rows[0].id in found and rows[1].id not in found
+        for row in rows:
+            db.session.delete(row)
+        db.session.commit()
 
 
 def test_scrub_handles_metadata_saved_as_text(app):
@@ -506,3 +546,468 @@ def test_empty_trusted_hosts_keeps_the_default(monkeypatch):
 
     monkeypatch.setenv('TRUSTED_HOSTS', ' , ')
     assert env_list('TRUSTED_HOSTS', 'localhost,127.0.0.1') == ['localhost', '127.0.0.1']
+
+
+@pytest.mark.parametrize('path', [
+    '/api/clipboard?limit=-1', '/api/activity?offset=-5', '/api/commands?hours=99999999999',
+    '/api/clipboard?limit=abc', '/api/stats?hours=99999999999', '/api/events?limit=-1',
+])
+def test_odd_numbers_in_the_address_are_corrected(client, path):
+    assert client.get(path).status_code == 200
+
+
+@pytest.mark.parametrize('path, body, status', [
+    ('/api/search', [], 400), ('/api/search', {'query': 5}, 400), ('/api/search', {'query': '\x00'}, 400),
+    ('/api/search', {'query': 'a', 'limit': '5', 'hours': 'x'}, 200), ('/api/search', {'query': 'a', 'limit': -3}, 200),
+    ('/api/search/semantic', [], 400), ('/api/search/semantic', {'query': 'a', 'min_similarity': 'x'}, 400),
+    ('/api/search/keywords', {'keywords': [1]}, 400), ('/api/search/keywords', {'keywords': 'word'}, 200),
+    ('/api/search/keywords', {'keywords': 123}, 400), ('/api/search/keywords', {'keywords': {'a': 1}}, 400),
+    ('/api/search', {'query': 'a', 'types': 5}, 400), ('/api/search', {'query': 'a', 'types': None}, 200),
+    ('/api/events', {'event_type': 'nul\x00here'}, 201),
+    ('/api/events', {}, 400), ('/api/events', [], 400), ('/api/sessions', {}, 400),
+])
+def test_odd_bodies_get_a_clear_answer(client, path, body, status):
+    assert client.post(path, json=body).status_code == status
+
+
+def test_semantic_search_says_when_the_model_is_missing(client, monkeypatch):
+    monkeypatch.setattr('search.embedder.generate_embedding', lambda text: None)
+    response = client.post('/api/search/semantic', json={'query': 'budget'})
+    assert response.status_code == 503
+    assert 'model' in response.get_json()['error']
+
+
+def test_timeline_shows_every_kind_around_a_moment(app, client):
+    from datetime import datetime
+    from extensions import db
+    from models_extended import ActivityEvent, ClipboardEvent, CommandEvent
+
+    def at(minute):
+        return datetime(2020, 5, 1, 12, minute)
+
+    rows = [ActivityEvent(window_title='Docs', application='Firefox', timestamp=at(1)),
+            ClipboardEvent(raw_content='the error', content_type='text', timestamp=at(5)),
+            CommandEvent(command='the fix', working_directory='/repo', exit_code=0, timestamp=at(8)),
+            CommandEvent(command='much later', timestamp=at(40))]
+    with app.app_context():
+        db.session.add_all(rows)
+        db.session.commit()
+
+    def shown(query):
+        return [item['summary'] for item in client.get(f'/api/timeline?{query}').get_json()['data']]
+
+    assert shown('at=2020-05-01T12:05:00Z') == ['Docs', 'the error', 'the fix']
+    assert shown('at=2020-05-01T14:05:00%2B02:00&minutes=3') == ['the error', 'the fix']
+    assert shown('at=2020-05-01T12:05:00Z&limit=1') == ['Docs', 'the error']
+    assert client.get('/api/timeline?at=nonsense').status_code == 400
+
+
+def test_copied_image_is_served_only_from_the_image_folder(app, client, tmp_path, monkeypatch):
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    images = tmp_path / 'images'
+    images.mkdir()
+    (images / 'a.png').write_bytes(b'png')
+    (tmp_path / 'secret.png').write_bytes(b'secret')
+    monkeypatch.setattr('agents.ocr_agent.IMAGE_DIR', str(images))
+    # Saved with the path on the host, read from the folder's path in the container
+    rows = [ClipboardEvent(raw_content='', image_path=path) for path in
+            ('/home/me/images/a.png', str(tmp_path / 'secret.png'), str(images / '..'), None)]
+    with app.app_context():
+        db.session.add_all(rows)
+        db.session.commit()
+        ids = [row.id for row in rows]
+
+    responses = [client.get(f'/api/clipboard/{event_id}/image') for event_id in ids + [999999]]
+    assert [response.status_code for response in responses] == [200, 404, 404, 404, 404]
+    assert responses[0].data == b'png'
+    assert responses[0].headers['Cross-Origin-Resource-Policy'] == 'same-origin'
+
+
+def test_clipboard_kinds_can_be_filtered(app, client):
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        if db.engine.dialect.name != 'postgresql':
+            pytest.skip('reads JSON the PostgreSQL way; set TEST_DATABASE_URL')
+        db.session.add_all([
+            ClipboardEvent(raw_content='kind url', content_type='url', event_metadata={'content': {'is_url': True}}),
+            ClipboardEvent(raw_content='kind text', content_type='text', event_metadata={'content': {}}),
+            ClipboardEvent(raw_content='kind image', content_type='image', event_metadata=None)])
+        db.session.commit()
+
+    for kind in ('url', 'text', 'image'):
+        found = client.get(f'/api/clipboard?content_type={kind}&search=kind').get_json()['data']
+        assert [event['raw_content'] for event in found] == [f'kind {kind}']
+
+
+def test_capture_status_shows_a_pause_and_a_dead_capture(app, client, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from agents.orchestrator import EventOrchestrator
+    from extensions import db
+    from models_extended import CaptureStatus
+
+    def state():
+        return client.get('/api/capture').get_json()['state']
+
+    assert state() == 'stopped'
+    capture = EventOrchestrator(app, db)
+    for reported in ('running', 'paused', 'stopped', 'running'):
+        capture.report_status(reported)
+        assert state() == reported
+
+    with app.app_context():
+        db.session.merge(CaptureStatus(id=1, state='running', seen_at=datetime.utcnow() - timedelta(minutes=5)))
+        db.session.commit()
+    assert state() == 'stopped'
+    with app.app_context():
+        db.session.delete(db.session.get(CaptureStatus, 1))
+        db.session.commit()
+
+
+def test_another_site_cannot_start_anything(client):
+    evil = {'Origin': 'https://evil.example', 'Content-Type': 'text/plain'}
+    assert client.post('/api/processing/batch', headers=evil).status_code == 403
+    assert client.post('/api/processing/batch', headers={'Origin': 'null'}).status_code == 403
+    assert client.delete('/api/clipboard/999999', headers={'Origin': 'http://127.0.0.1:3000'}).status_code == 404
+    assert client.delete('/api/clipboard/999999').status_code == 404
+
+
+def test_scrub_clears_a_summary_written_while_it_ran(app, monkeypatch):
+    import scrub
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        event = ClipboardEvent(raw_content='password=hunter2')
+        db.session.add(event)
+        db.session.commit()
+        original = scrub._scrub_clipboard
+
+        def scrub_during_analysis(row):
+            changed = original(row)
+            if row.id == event.id:
+                # What the analysis thread does, seen by the database but not by this session
+                db.session.flush()
+                db.session.connection().execute(db.text(
+                    "UPDATE clipboard_events SET processed_summary = 'about hunter2', tags = 'hunter2' WHERE id = :id"), {'id': row.id})
+            return changed
+
+        monkeypatch.setattr(scrub, '_scrub_clipboard', scrub_during_analysis)
+        scrub.scrub(apply=True)
+        db.session.expire_all()
+        assert (event.raw_content, event.processed_summary, event.tags) == ('[SENSITIVE_CONTENT_FILTERED]', None, None)
+        db.session.delete(event)
+        db.session.commit()
+
+
+def test_api_analysis_leaves_filtered_and_finished_copies_alone(app, monkeypatch):
+    from extensions import db
+    from llm_processor import ProcessingQueue
+    from models_extended import ClipboardEvent, CommandEvent
+
+    with app.app_context():
+        hidden = ClipboardEvent(raw_content='[SENSITIVE_CONTENT_FILTERED]')
+        hidden_command = CommandEvent(command='[SENSITIVE_CONTENT_FILTERED]')
+        copy = ClipboardEvent(raw_content='being analysed by capture too')
+        db.session.add_all([hidden, hidden_command, copy])
+        db.session.commit()
+        ids = hidden.id, hidden_command.id, copy.id
+        queue = ProcessingQueue(db)
+
+        def capture_is_faster(content, content_type):
+            assert '[SENSITIVE' not in content
+            if content == 'being analysed by capture too':
+                stored = db.session.get(ClipboardEvent, ids[2])
+                stored.processed_summary, stored.tags = 'from capture', 'good,tags'
+                db.session.commit()
+            return 'from the API'
+
+        def no_tags(content, *args, **kwargs):
+            assert '[SENSITIVE' not in content
+            return []
+
+        monkeypatch.setattr(queue.processor, 'generate_summary', capture_is_faster)
+        monkeypatch.setattr(queue.processor, 'extract_tags', no_tags)
+        monkeypatch.setattr(queue.processor, 'analyze_sentiment', lambda content: {})
+        queue.process_unprocessed_events(limit=1000, event_type='all')
+        assert not queue.process_clipboard_event(ids[0]) and not queue.process_command_event(ids[1])
+
+        db.session.expire_all()
+        copy = db.session.get(ClipboardEvent, ids[2])
+        assert (copy.processed_summary, copy.tags) == ('from capture', 'good,tags')
+        assert db.session.get(ClipboardEvent, ids[0]).processed_summary is None
+        for model, event_id in ((ClipboardEvent, ids[0]), (CommandEvent, ids[1]), (ClipboardEvent, ids[2])):
+            db.session.delete(db.session.get(model, event_id))
+        db.session.commit()
+
+
+def test_api_does_not_analyse_without_the_model(monkeypatch):
+    import requests
+    from llm_processor import OllamaProcessor
+
+    class Response:
+        status_code = 200
+        models: list = []
+
+        def json(self):
+            return {'models': self.models}
+
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: Response())
+    processor = OllamaProcessor(model='some-model')
+    assert not processor.is_available() and processor.generate_summary('short') == ''
+    Response.models = [{'name': 'some-model:latest'}]
+    assert processor.is_available()
+
+
+def test_api_batch_goes_on_when_a_copy_is_deleted_meanwhile(app, monkeypatch):
+    from extensions import db
+    from llm_processor import ProcessingQueue
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        copies = [ClipboardEvent(raw_content=f'batch copy {i}', tags='from,capture') for i in range(3)]
+        db.session.add_all(copies)
+        db.session.commit()
+        ids = [copy.id for copy in copies]
+        queue = ProcessingQueue(db)
+
+        def summary(content, content_type):
+            if content != 'batch copy 0':
+                return 'sum'
+            ClipboardEvent.query.filter_by(id=ids[0]).delete(synchronize_session=False)
+            db.session.commit()
+            return ''
+
+        monkeypatch.setattr(queue.processor, 'generate_summary', summary)
+        monkeypatch.setattr(queue.processor, 'extract_tags', lambda content, summary: ['api'])
+        monkeypatch.setattr(queue.processor, 'analyze_sentiment', lambda content: {})
+        queue.process_unprocessed_events(limit=1000)
+        db.session.expire_all()
+        for event_id in ids[1:]:
+            copy = db.session.get(ClipboardEvent, event_id)
+            assert (copy.processed_summary, copy.tags) == ('sum', 'from,capture')
+            db.session.delete(copy)
+        db.session.commit()
+
+
+def test_commands_of_the_same_second_keep_their_order(app, client):
+    from datetime import datetime, timedelta
+    from extensions import db
+    from models_extended import CommandEvent
+
+    second = datetime.utcnow().replace(microsecond=0) - timedelta(minutes=5)
+    # Saved in this order; the update moves the row, as an analysis would, so the table no longer has it
+    with app.app_context():
+        for step in range(6):
+            db.session.add(CommandEvent(command=f'sametime {step}', timestamp=second))
+            db.session.commit()
+        CommandEvent.query.filter_by(command='sametime 1').update({'exit_code': 0})
+        db.session.commit()
+    steps = [f'sametime {step}' for step in range(6)]
+
+    def around(at, **more):
+        asked = {'at': at.isoformat() + 'Z', 'minutes': 1, 'types': 'commands', **more}
+        return [item['text'] for item in client.get('/api/timeline', query_string=asked).get_json()['data']]
+
+    try:
+        assert around(second) == around(second + timedelta(seconds=9)) == steps
+        assert around(second, limit=2) == steps[:2] and around(second + timedelta(seconds=9), limit=2) == steps[-2:]
+        found = client.post('/api/search', json={'query': 'sametime', 'limit': 4}).get_json()['data']
+        assert [item['text'] for item in found] == steps[:1:-1]
+    finally:
+        with app.app_context():
+            CommandEvent.query.filter(CommandEvent.command.like('sametime%')).delete(synchronize_session=False)
+            db.session.commit()
+
+
+def test_an_allowed_page_may_be_written_with_a_slash(monkeypatch):
+    from app import create_app
+    monkeypatch.setenv('CORS_ORIGINS', 'http://localhost:3000/')
+    client = create_app('testing').test_client()
+    assert client.post('/api/search', json={}, headers={'Origin': 'http://localhost:3000'}).status_code == 400
+    assert client.post('/api/search', json={}, headers={'Origin': 'http://elsewhere'}).status_code == 403
+
+
+def test_scrub_goes_on_when_an_event_is_deleted_meanwhile(app, monkeypatch):
+    import scrub
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        events = [ClipboardEvent(content_type='text', raw_content=f'password=madeup{i}') for i in range(5)]
+        db.session.add_all(events)
+        db.session.commit()
+        ids = [event.id for event in events]
+        real, steps = scrub._scrub_clipboard, scrub._in_steps
+        monkeypatch.setattr(scrub, '_in_steps', lambda model, apply: steps(model, apply, step=2))
+
+        def delete_a_later_one(event):
+            if event.id == ids[0]:
+                ClipboardEvent.query.filter_by(id=ids[3]).delete(synchronize_session=False)
+            return real(event)
+
+        monkeypatch.setattr(scrub, '_scrub_clipboard', delete_a_later_one)
+        try:
+            found = scrub.scrub(apply=True)['clipboard']
+            assert [i for i in found if i in ids] == ids[:3] + ids[4:]
+            assert ClipboardEvent.query.filter(ClipboardEvent.raw_content.like('password=madeup%')).count() == 0
+        finally:
+            ClipboardEvent.query.filter(ClipboardEvent.id.in_(ids)).delete(synchronize_session=False)
+            db.session.commit()
+
+
+def test_a_document_pasted_into_the_search_is_refused(client):
+    words = [f'w{i}' for i in range(101)]
+    for path, body in (('/api/search', {'query': ' '.join(words)}), ('/api/search/keywords', {'keywords': words})):
+        refused = client.post(path, json=body)
+        assert refused.status_code == 400 and '100 words at most' in refused.get_json()['error']
+    assert client.post('/api/search', json={'query': ' '.join(words[:100])}).status_code == 200
+
+
+@pytest.mark.parametrize('agent_id', ['team/agent-1', 'agent #1', 'what?', '50% done'])
+def test_agent_logger_ends_sessions_of_any_name(app, client, monkeypatch, capsys, agent_id):
+    import agent_logger
+
+    class Reply:
+        def __init__(self, reply):
+            self.status_code, self.text, self.json = reply.status_code, reply.text, reply.get_json
+
+    def send(method):
+        return lambda url, json, timeout: Reply(client.open(url.removeprefix('http://localhost:8000'), method=method, json=json))
+
+    monkeypatch.setattr(agent_logger.requests, 'post', send('POST'))
+    monkeypatch.setattr(agent_logger.requests, 'put', send('PUT'))
+    logger = agent_logger.AgentLogger(agent_id=agent_id)
+    assert logger.start_session({'goal': 'made up'})
+    assert logger.log_error('boom\x00', 'trace\x00back')
+    assert logger.end_session() and not capsys.readouterr().out
+    session = client.get(f'/api/sessions/{agent_logger.quote(agent_id, safe="")}').get_json()
+    assert session['status'] == 'completed' and session['ended_at'] and session['event_count'] == 1
+    assert session['info'] == {'goal': 'made up'}
+    event = client.get('/api/events', query_string={'agent_id': agent_id}).get_json()['events'][0]
+    assert event['message'] == 'boom' and event['data'] == {'traceback': 'traceback'}
+
+    assert not logger.log_event('') and 'event_type is required' in capsys.readouterr().out
+
+
+def test_a_session_has_an_end_only_when_it_ended(client):
+    client.post('/api/sessions', json={'agent_id': 'fails'})
+    for status, ended in (('failed', True), ('active', False), ('completed', True)):
+        assert bool(client.put('/api/sessions/fails', json={'status': status}).get_json()['ended_at']) == ended
+
+
+@pytest.mark.skipif('TEST_DATABASE_URL' not in os.environ, reason='needs Postgres')
+def test_the_first_request_after_a_database_restart_works(app, client):
+    from sqlalchemy import create_engine, text
+    from extensions import db
+
+    assert client.get('/api/events').status_code == 200
+    with app.app_context():
+        other = create_engine(db.engine.url)
+    with other.connect() as connection:
+        connection.execute(text('SELECT pg_terminate_backend(pid) FROM pg_stat_activity '
+                                'WHERE datname = current_database() AND pid <> pg_backend_pid()'))
+    other.dispose()
+    reply = client.post('/api/events', json={'event_type': 'after'})
+    assert reply.status_code == 201, reply.get_json()
+
+
+def test_text_cut_inside_an_emoji_is_saved_and_searched(app, client):
+    from extensions import db
+    from models import Event
+
+    body = {'event_type': 'cut', 'message': 'lone \ud83d half 😀', 'metadata': {'part \ud83d': ['\ude00']}}
+    assert client.post('/api/events', json=body).status_code == 201
+    with app.app_context():
+        event = Event.query.filter_by(event_type='cut').one()
+        assert event.message == 'lone ? half 😀'
+        db.session.delete(event)
+        db.session.commit()
+    assert client.post('/api/search', json={'query': 'lone \ud83d'}).status_code == 200
+
+
+def test_the_clipboard_list_is_filtered_by_all_the_card_shows(app, client):
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    with app.app_context():
+        copy = ClipboardEvent(content_type='text', raw_content='see you there', source_app='Thunderbird-Mail', tags='holiday-plan')
+        db.session.add(copy)
+        db.session.commit()
+        for word, count in [('thunderbird-m', 1), ('holiday-p', 1), ('see you there', 1), ('nothing-like-it', 0)]:
+            assert client.get(f'/api/clipboard?search={word}').get_json()['pagination']['total'] == count, word
+        db.session.delete(copy)
+        db.session.commit()
+
+
+def test_a_text_copied_often_counts_once_in_the_search_by_meaning(app, client, monkeypatch):
+    import search
+    from extensions import db
+    from models_extended import ClipboardEvent
+
+    monkeypatch.setattr(search.embedder, 'generate_embedding', lambda text: [1.0, 0.0, 0.0])
+    with app.app_context():
+        copies = [ClipboardEvent(content_type='text', raw_content=text, embedding=embedding) for text, embedding in
+                  [('often copied', [1.0, 0.0, 0.0])] * 120 + [('copied once', [0.9, 0.1, 0.0])]]
+        db.session.add_all(copies)
+        db.session.commit()
+        latest = max(copy.id for copy in copies[:-1])
+        pictures = [ClipboardEvent(content_type='image', raw_content='often copied', image_path=path,
+                                   embedding=[1.0, 0.0, 0.0]) for path in ('/a.png', '/a.png', '/b.png')]
+        db.session.add_all(pictures)
+        db.session.commit()
+        found = client.post('/api/search/semantic', json={'query': 'x', 'limit': 9}).get_json()['results']
+        assert [result['event']['id'] for result in found] == [pictures[2].id, pictures[1].id, latest, copies[-1].id]
+        for picture in pictures:
+            db.session.delete(picture)
+        db.session.commit()
+        found = client.post('/api/search/semantic', json={'query': 'x', 'limit': 2}).get_json()['results']
+        assert [result['event']['content'] for result in found] == ['often copied', 'copied once']
+        assert found[0]['event']['id'] == latest
+        for copy in copies:
+            db.session.delete(copy)
+        db.session.commit()
+
+
+def test_exact_search_shows_the_copied_text_and_the_command_filter_knows_the_folder(app, client):
+    from extensions import db
+    from models_extended import ClipboardEvent, CommandEvent
+
+    with app.app_context():
+        rows = [ClipboardEvent(content_type='text', raw_content='030 5551234 zqelektro', processed_summary='A phone number'),
+                CommandEvent(command='ls', working_directory='/home/u/zqvideos')]
+        db.session.add_all(rows)
+        db.session.commit()
+        found = client.post('/api/search', json={'query': 'zqelektro'}).get_json()['data']
+        assert [item['summary'] for item in found] == ['030 5551234 zqelektro']
+        assert client.get('/api/commands?search=zqvideos').get_json()['pagination']['total'] == 1
+        for row in rows:
+            db.session.delete(row)
+        db.session.commit()
+
+
+def test_lists_are_filtered_by_words_as_shown_whatever_lies_between_them(app, client):
+    from extensions import db
+    from models_extended import ActivityEvent, ClipboardEvent, CommandEvent
+
+    text = 'Zoe Example\nOld\tDepot\u00a012b  50% off a_b'
+    rows = [ClipboardEvent(content_type='text', raw_content=text), CommandEvent(command=text),
+            ActivityEvent(window_title=text, application='editor')]
+    with app.app_context():
+        db.session.add_all(rows)
+        db.session.commit()
+        try:
+            for path in ('clipboard', 'commands', 'activity'):
+                cases = [('example old depot 12b', 1), ('oe exam', 1), ('depot example', 0), ('axb', 0)]
+                if db.engine.dialect.name == 'postgresql':  # SQLite knows no backslash before % and _
+                    cases += [('12b 50% off a_b', 1), ('50%f', 0), ('off_a', 0)]
+                for words, count in cases:
+                    reply = client.get(f'/api/{path}', query_string={'search': words}).get_json()
+                    assert reply['pagination']['total'] == count, (path, words)
+        finally:
+            for row in rows:
+                db.session.delete(row)
+            db.session.commit()

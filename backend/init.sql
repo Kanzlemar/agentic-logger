@@ -77,6 +77,13 @@ CREATE TABLE IF NOT EXISTS deleted_images (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- What the capture process last said about itself, one row
+CREATE TABLE IF NOT EXISTS capture_status (
+    id INTEGER PRIMARY KEY,
+    state VARCHAR(20) NOT NULL,
+    seen_at TIMESTAMP NOT NULL
+);
+
 -- Create indexes
 CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_events_agent_id ON events(agent_id);
@@ -91,3 +98,4 @@ CREATE INDEX IF NOT EXISTS idx_activity_timestamp ON activity_events(timestamp D
 CREATE INDEX IF NOT EXISTS idx_activity_app ON activity_events(application);
 CREATE INDEX IF NOT EXISTS idx_command_timestamp ON command_events(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_command_user ON command_events(user_name);
+CREATE INDEX IF NOT EXISTS idx_ocr_clipboard_event ON ocr_results(clipboard_event_id);

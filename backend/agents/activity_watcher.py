@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import subprocess
@@ -24,9 +25,13 @@ class ActivityWatcher:
         self.on_change_callback = on_change_callback
         self.check_interval = check_interval
         self.running = False
+        self._stop_event = threading.Event()
         self.thread = None
         self.last_window = None
         self.last_app = None
+        self.window_calls_answers = True
+        self._warned = False
+        self._seen: list[tuple[float, Optional[Dict[str, Any]]]] = []  # Windows of the last checks, with the time
     
     @staticmethod
     def _call_window_calls(method: str, *args: str) -> Optional[str]:
@@ -46,7 +51,11 @@ class ActivityWatcher:
 
     def _read_gnome_window(self) -> Optional[tuple[str, Optional[str]]]:
         """Return (title, app name) of the focused window on GNOME Wayland"""
-        listing = self._call_window_calls('List')
+        listing = None
+        try:
+            listing = self._call_window_calls('List')
+        finally:
+            self.window_calls_answers = listing is not None
         if not listing:
             return None
 
@@ -58,14 +67,26 @@ class ActivityWatcher:
         return (title, focused.get('wm_class')) if title else None
 
     def _read_x11_window(self) -> Optional[tuple[str, Optional[str]]]:
-        """Return (title, no app name) of the focused window through xdotool"""
-        result = subprocess.run(
-            ['xdotool', 'getactivewindow', 'getwindowname'],
-            capture_output=True,
-            timeout=2,
-            text=True
-        )
-        return (result.stdout.strip(), None) if result.returncode == 0 else None
+        """Return (title, app name) of the focused window through xdotool"""
+        def read(*command: str) -> Optional[str]:
+            # Old programs give their title in Latin-1; without it an excluded window would go unnoticed
+            for encoding in ('utf-8', 'latin-1'):
+                try:
+                    result = subprocess.run(command, capture_output=True, timeout=2, encoding=encoding)
+                    return result.stdout.strip() if result.returncode == 0 else None
+                except UnicodeDecodeError:
+                    continue
+
+        window_id = read('xdotool', 'getactivewindow')
+        title = window_id and read('xdotool', 'getwindowname', window_id)
+        if title is None or not window_id:
+            return None
+        try:
+            # WM_CLASS(STRING) = "keepassxc", "KeePassXC". Most xdotool versions cannot tell it
+            names = re.findall(r'"([^"]*)"', read('xprop', '-id', window_id, 'WM_CLASS') or '')
+        except FileNotFoundError:
+            names = []
+        return title, (names[-1] if names else None)
 
     @staticmethod
     def _is_gnome_wayland() -> bool:
@@ -100,9 +121,9 @@ class ActivityWatcher:
             url = self._extract_browser_url(window_title)
 
         return {
-            'window_title': window_title[:500],
-            'application': app_name[:255],
-            'url': url[:500] if url else None,
+            'window_title': window_title,
+            'application': app_name,
+            'url': url,
             'timestamp': datetime.utcnow()
         }
 
@@ -115,7 +136,13 @@ class ActivityWatcher:
     def _check_activity(self):
         """Check if active window changed"""
         window_info = self._get_active_window()
-        
+        self._seen = [*self._seen[-60:], (time.monotonic(), window_info)]
+        if self._warned == self.window_calls_answers:
+            self._warned = not self.window_calls_answers
+            print("Warning: the 'Window Calls' GNOME extension does not answer (usual while the screen is locked). Until it "
+                  "does, no windows are saved, and copies from private or excluded windows are not left out."
+                  if self._warned else "The 'Window Calls' GNOME extension answers: windows are tracked.")
+
         if not window_info:
             return
         
@@ -124,34 +151,49 @@ class ActivityWatcher:
         
         # Check if changed
         if (current_window != self.last_window or current_app != self.last_app):
+            if self.on_change_callback and self.on_change_callback(window_info) is False:
+                return  # Paused: when it is still open after that, it counts from then on
+            # Only after the callback succeeded, so a failed save is retried on the next check
             self.last_window = current_window
             self.last_app = current_app
-            
-            if self.on_change_callback:
-                self.on_change_callback(window_info)
     
+    def recently_seen(self, seconds: float) -> list:
+        """The windows open in the last seconds; each may have been seen up to one check earlier"""
+        since = time.monotonic() - self.check_interval - max(seconds, 2)
+        return [window for seen_at, window in self._seen if seen_at > since]
+
+    def missed_some(self, seconds: float) -> bool:
+        """Whether a window may have come and gone unseen in the last seconds: checking a copy of many megabytes for
+        passwords can hold up all else"""
+        now = time.monotonic()
+        times = [seen_at for seen_at, _ in self._seen] + [now]
+        return any(after - before > 2 * self.check_interval and after > now - seconds
+                   for before, after in zip(times, times[1:]))
+
     def _watch_loop(self):
         """Main watch loop"""
         while self.running:
             try:
                 self._check_activity()
-                time.sleep(self.check_interval)
             except Exception as e:
                 print(f"Error in activity watch loop: {e}")
-                time.sleep(self.check_interval)
+            self._stop_event.wait(self.check_interval)
     
     def start(self):
         """Start watching activity"""
         if self.running:
             return
 
-        if self._get_active_window() is None:
-            if self._is_gnome_wayland():
-                print("Warning: activity tracking needs the 'Window Calls' GNOME extension. No window data will be saved.")
+        # On GNOME Wayland each check tells whether the extension answers; no window in focus is no problem
+        if not self._is_gnome_wayland() and self._get_active_window() is None:
+            if os.environ.get('XDG_SESSION_TYPE') == 'wayland':
+                print("Warning: window tracking on Wayland works on GNOME only. No window data will be saved.")
             else:
-                print("Warning: cannot read the active window (is xdotool installed?). No window data will be saved.")
+                print("No active window found yet." if shutil.which('xdotool') else
+                      "Warning: xdotool is not installed. No window data will be saved.")
 
         self.running = True
+        self._stop_event.clear()
         self.thread = threading.Thread(target=self._watch_loop, daemon=True)
         self.thread.start()
         print(f"Activity watcher started (check interval: {self.check_interval}s)")
@@ -159,6 +201,7 @@ class ActivityWatcher:
     def stop(self):
         """Stop watching activity"""
         self.running = False
+        self._stop_event.set()
         if self.thread:
             self.thread.join(timeout=5)
         print("Activity watcher stopped")

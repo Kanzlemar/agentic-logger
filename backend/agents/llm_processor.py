@@ -3,13 +3,17 @@ LLM Processing Agent - Process clipboard content with local LLM
 """
 import json
 import os
+import re
+import threading
 import time
 import requests
 from datetime import datetime
 from typing import Optional, Dict, Any
 
-OLLAMA_URL = os.getenv('OLLAMA_URL', 'http://localhost:11434')
-OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', 'qwen3.5:4b')
+OLLAMA_URL = (os.getenv('OLLAMA_URL') or 'http://localhost:11434').rstrip('/')
+if '://' not in OLLAMA_URL:
+    OLLAMA_URL = f'http://{OLLAMA_URL}'  # As in Ollama's own OLLAMA_HOST
+OLLAMA_MODEL = os.getenv('OLLAMA_MODEL') or 'qwen3.5:4b'
 AVAILABILITY_CHECK_SECONDS = 30
 
 class LLMProcessor:
@@ -25,7 +29,9 @@ class LLMProcessor:
         self.model = model
         self.ollama_url = ollama_url
         self.embedding_model = None
+        self._embedding_lock = threading.Lock()  # The API answers several requests at once
         self._available = False
+        self._told_missing_model = False
         self._next_availability_check = 0.0
     
     @property
@@ -38,12 +44,21 @@ class LLMProcessor:
         return self._available
     
     def _check_ollama(self) -> bool:
-        """Check if Ollama is running"""
+        """Check if Ollama is running and has the model"""
         try:
             response = requests.get(f"{self.ollama_url}/api/tags", timeout=2)
-            return response.status_code == 200
-        except (requests.RequestException, OSError):
+            if response.status_code != 200:
+                return False
+            models = [model.get('name') for model in response.json().get('models', [])]
+        except (requests.RequestException, OSError, ValueError):
             return False
+        if self.model in models or f'{self.model}:latest' in models:
+            return True
+        if not self._told_missing_model:
+            self._told_missing_model = True
+            print(f"Warning: Ollama does not have the model {self.model}, so there are no summaries. "
+                  f"Run: ollama pull {self.model}")
+        return False
 
     def _call_ollama(self, prompt: str, temperature: float = 0.7) -> Optional[str]:
         """Call Ollama API"""
@@ -66,6 +81,7 @@ class LLMProcessor:
                 return result.get('response', '').strip()
         except Exception as e:
             print(f"Error calling Ollama: {e}")
+            self._next_availability_check = 0.0  # It may be gone, so look before the next call
         
         return None
     
@@ -74,24 +90,34 @@ class LLMProcessor:
         if not self.available:
             return None
         
-        prompt = f"""Summarize the following text in {max_length} characters or less:
+        prompt = f"""Summarize the following text in one short sentence, {max_length} characters or less.
+Reply with the summary only:
 
 {content[:2000]}
 
 Summary:"""
         
         result = self._call_ollama(prompt, temperature=0.5)
-        return result[:max_length] if result else None
+        # Small models like to add how long the summary is
+        return re.sub(r'\s*\(\d+ char\w*\)\s*$', '', result)[:max_length] if result else None
     
     def generate_embedding(self, text: str) -> Optional[list]:
         """Generate vector embeddings for semantic search"""
         try:
             from sentence_transformers import SentenceTransformer
             
-            if not self.embedding_model:
-                self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+            with self._embedding_lock:
+                if not self.embedding_model:
+                    try:
+                        # Without this it asks huggingface.co at each start, for minutes when there is no network
+                        self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2', local_files_only=True)
+                        if self.embedding_model.max_seq_length != 256:
+                            raise OSError('Downloaded without its settings, as the network came back halfway')
+                    except Exception:  # Not downloaded yet, or not all of it
+                        self.embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
             
-            return self.embedding_model.encode([text])[0].tolist()
+            # The model reads only the first 200 words or so, but splits up all it gets: gigabytes for a copy of 20 MB
+            return self.embedding_model.encode([text.lstrip()[:10_000]])[0].tolist()
         except Exception as e:
             print(f"Error generating embedding: {e}")
             return None
@@ -109,18 +135,17 @@ Respond ONLY with a JSON array of tags:
 ["tag1", "tag2", "tag3"]"""
         
         result = self._call_ollama(prompt, temperature=0.3)
-        
-        if result:
-            try:
-                tags = json.loads(result)
-                if isinstance(tags, list):
-                    return tags
-            except (json.JSONDecodeError, ValueError):
-                pass
-            return [tag.strip() for tag in result.split(',')[:5]]
-        
-        return None
-    
+        if not result:
+            return None
+        # Small models sometimes escape the quotes or put a code fence around the list
+        array = re.search(r'\[.*\]', result.replace('\\"', '"'), re.DOTALL)
+        text = array.group() if array else f'[{result}]'
+        try:
+            tags = [tag.strip() for tag in json.loads(text) if isinstance(tag, str)]
+        except ValueError:
+            tags = [tag.strip(' \n[]"\'`') for tag in text.split(',')]
+        return [tag for tag in tags if 0 < len(tag) < 40][:5]
+
     def process_text_event(self, content: str, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Process a clipboard text event"""
         result = {
@@ -139,7 +164,7 @@ Respond ONLY with a JSON array of tags:
         
         # Extract tags
         tags = self.extract_tags(content)
-        if tags:
+        if tags is not None:
             result['processed']['tags'] = tags
         
         return result

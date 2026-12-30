@@ -9,24 +9,30 @@ Provides REST endpoints for:
 - System statistics
 """
 
-from flask import request, jsonify
-from datetime import datetime, timedelta
+from flask import request, jsonify, send_file
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, NamedTuple
 from sqlalchemy import and_, cast, func, desc, or_
 from sqlalchemy.dialects.postgresql import JSONB
 import json
+import os
+
+from agents import ocr_agent
 
 try:
     from models_extended import (
-        ClipboardEvent, ActivityEvent, CommandEvent, OCRResult, DeletedImage
+        ClipboardEvent, ActivityEvent, CommandEvent, OCRResult, DeletedImage, CaptureStatus
     )
     from models import db
     from extensions import utc_iso
+    from request_args import MAX_HOURS, error_status, few_words, json_object, query_number, text, texts, whole
 except ImportError:
     from .models_extended import (
-        ClipboardEvent, ActivityEvent, CommandEvent, OCRResult, DeletedImage
+        ClipboardEvent, ActivityEvent, CommandEvent, OCRResult, DeletedImage, CaptureStatus
     )
     from .models import db
     from .extensions import utc_iso
+    from .request_args import MAX_HOURS, error_status, few_words, json_object, query_number, text, texts, whole
 
 
 def _matches_all_words(columns, query_text):
@@ -38,6 +44,11 @@ def _matches_all_words(columns, query_text):
 def _escape_like(s):
     """Escape LIKE wildcard characters in user input."""
     return s.replace('\\', '\\\\').replace('%', r'\%').replace('_', r'\_')
+
+
+def _filter_pattern(s):
+    """The words of a list filter in their order. The lists show a line break or a tab between words as a space"""
+    return '%' + '%'.join(map(_escape_like, s.split())) + '%'
 
 
 def _content_flag(name):
@@ -69,6 +80,74 @@ def _content_icon(content_analysis):
     return '\U0001f4dd'
 
 
+def _clipboard_item(e):
+    return {
+        'type': 'clipboard',
+        'id': e.id,
+        'timestamp': utc_iso(e.timestamp),
+        'title': f"{e.content_type}: {e.source_app or 'Unknown'}",
+        # The words themselves: many copies have much the same summary
+        'summary': (e.raw_content or '')[:100] or e.processed_summary,
+        'text': (e.raw_content or '')[:1000],
+        'app': e.source_app,
+        'tags': e.tags.split(',') if e.tags else [],
+    }
+
+
+def _activity_item(e):
+    return {
+        'type': 'activity',
+        'id': e.id,
+        'timestamp': utc_iso(e.timestamp),
+        'title': e.application,
+        'summary': e.window_title,
+        'text': e.window_title,
+        'app': e.application,
+        'tags': [],
+    }
+
+
+def _command_item(e):
+    return {
+        'type': 'command',
+        'id': e.id,
+        'timestamp': utc_iso(e.timestamp),
+        'title': e.working_directory or 'Shell Command',
+        'summary': e.command,
+        'text': e.command,
+        'folder': e.working_directory,
+        'exit_code': e.exit_code,
+        'tags': [f"exit:{e.exit_code}"] if e.exit_code is not None else [],
+    }
+
+
+class Kind(NamedTuple):
+    """One kind of captured event, for the views that show all of them together"""
+    name: str
+    model: Any
+    searched: list
+    item: Callable[[Any], dict]
+
+
+KINDS = [
+    Kind('clipboard', ClipboardEvent,
+         [ClipboardEvent.raw_content, ClipboardEvent.processed_summary, ClipboardEvent.tags], _clipboard_item),
+    Kind('activity', ActivityEvent,
+         [ActivityEvent.window_title, ActivityEvent.application, ActivityEvent.url], _activity_item),
+    Kind('commands', CommandEvent, [CommandEvent.command, CommandEvent.working_directory], _command_item),
+]
+
+
+def _item_time(item):
+    """Sort key: as datetimes, because the ISO strings sort wrong when only some have microseconds"""
+    return datetime.fromisoformat(item['timestamp'].removesuffix('Z'))
+
+
+def _item_order(item):
+    """Commands pasted together have the same second, so the id decides"""
+    return _item_time(item), item['id']
+
+
 def register_extended_routes(app):
     """Register all extended routes."""
 
@@ -79,7 +158,8 @@ def register_extended_routes(app):
         if model is None:
             return jsonify({'success': False, 'error': 'Not found'}), 404
         try:
-            event = db.session.get(model, event_id)
+            # Locked before its OCR row, in the order scrub takes them, or the two could wait for each other
+            event = db.session.get(model, event_id, with_for_update=True)
             if not event:
                 return jsonify({'success': False, 'error': 'Event not found'}), 404
 
@@ -99,11 +179,11 @@ def register_extended_routes(app):
         """Get clipboard events with advanced filtering."""
         try:
             # Query parameters
-            limit = request.args.get('limit', 50, type=int)
-            offset = request.args.get('offset', 0, type=int)
-            content_type_filter = request.args.get('content_type', None)  # 'url', 'code', 'json', 'text'
+            limit = query_number('limit', 50)
+            offset = query_number('offset', 0)
+            content_type_filter = request.args.get('content_type', None)  # 'url', 'code', 'json', 'text', 'image'
             search_text = request.args.get('search', None)
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             min_size = request.args.get('min_size', None, type=int)
             max_size = request.args.get('max_size', None, type=int)
             app_filter = request.args.get('app', None)
@@ -113,14 +193,16 @@ def register_extended_routes(app):
             
             # Time filter
             since = datetime.utcnow() - timedelta(hours=hours)
-            query = query.filter(ClipboardEvent.created_at >= since)
+            query = query.filter(ClipboardEvent.timestamp >= since)
             
-            # Search filter (exact content type)
+            # Search in all that the card shows
             if search_text:
-                escaped = _escape_like(search_text)
+                pattern = _filter_pattern(search_text)
                 query = query.filter(
-                    (ClipboardEvent.raw_content.ilike(f'%{escaped}%')) |
-                    (ClipboardEvent.processed_summary.ilike(f'%{escaped}%'))
+                    (ClipboardEvent.raw_content.ilike(pattern)) |
+                    (ClipboardEvent.processed_summary.ilike(pattern)) |
+                    (ClipboardEvent.source_app.ilike(pattern)) |
+                    (ClipboardEvent.tags.ilike(pattern))
                 )
 
             # App filter
@@ -136,21 +218,24 @@ def register_extended_routes(app):
             # Metadata-based content type filter
             # This checks the event_metadata JSON for detected content types
             if content_type_filter:
-                if content_type_filter in ('url', 'code', 'json'):
+                if content_type_filter == 'image':
+                    query = query.filter(ClipboardEvent.content_type == 'image')
+                elif content_type_filter in ('url', 'code', 'json'):
                     query = query.filter(_content_flag(f'is_{content_type_filter}'))
                 elif content_type_filter == 'text':
                     # Text is default when none of the others match
                     query = query.filter(
                         ~_content_flag('is_url'),
                         ~_content_flag('is_code'),
-                        ~_content_flag('is_json')
+                        ~_content_flag('is_json'),
+                        ClipboardEvent.content_type != 'image'
                     )
             
             # Get total count before pagination
             total = query.count()
             
             # Pagination and ordering
-            events = query.order_by(desc(ClipboardEvent.created_at)).limit(limit).offset(offset).all()
+            events = query.order_by(desc(ClipboardEvent.timestamp), desc(ClipboardEvent.id)).limit(limit).offset(offset).all()
             
             # Parse metadata for response
             data = []
@@ -199,17 +284,17 @@ def register_extended_routes(app):
     def get_activity_timeline():
         """Get activity/window tracking events with filtering."""
         try:
-            limit = request.args.get('limit', 100, type=int)
-            offset = request.args.get('offset', 0, type=int)
+            limit = query_number('limit', 100)
+            offset = query_number('offset', 0)
             app_filter = request.args.get('app', None)
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             search_text = request.args.get('search', None)
             
             query = ActivityEvent.query
             
             # Time filter
             since = datetime.utcnow() - timedelta(hours=hours)
-            query = query.filter(ActivityEvent.created_at >= since)
+            query = query.filter(ActivityEvent.timestamp >= since)
             
             # Application filter
             if app_filter:
@@ -217,14 +302,15 @@ def register_extended_routes(app):
 
             # Search in window title and URL
             if search_text:
-                escaped = _escape_like(search_text)
+                pattern = _filter_pattern(search_text)
                 query = query.filter(
-                    (ActivityEvent.window_title.ilike(f'%{escaped}%')) |
-                    (ActivityEvent.url.ilike(f'%{escaped}%'))
+                    (ActivityEvent.window_title.ilike(pattern)) |
+                    (ActivityEvent.application.ilike(pattern)) |
+                    (ActivityEvent.url.ilike(pattern))
                 )
             
             total = query.count()
-            events = query.order_by(desc(ActivityEvent.created_at)).limit(limit).offset(offset).all()
+            events = query.order_by(desc(ActivityEvent.timestamp), desc(ActivityEvent.id)).limit(limit).offset(offset).all()
             
             # Parse metadata for response
             data = []
@@ -265,10 +351,10 @@ def register_extended_routes(app):
     def get_command_history():
         """Get shell command execution history with filtering."""
         try:
-            limit = request.args.get('limit', 100, type=int)
-            offset = request.args.get('offset', 0, type=int)
+            limit = query_number('limit', 100)
+            offset = query_number('offset', 0)
             search_cmd = request.args.get('search', None)
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             exit_code = request.args.get('exit_code', None, type=int)
             
             query = CommandEvent.query
@@ -279,7 +365,8 @@ def register_extended_routes(app):
             
             # Search filter
             if search_cmd:
-                query = query.filter(CommandEvent.command.ilike(f'%{_escape_like(search_cmd)}%'))
+                pattern = _filter_pattern(search_cmd)
+                query = query.filter(CommandEvent.command.ilike(pattern) | CommandEvent.working_directory.ilike(pattern))
             
             # Exit code filter
             if exit_code is not None:
@@ -333,103 +420,98 @@ def register_extended_routes(app):
     def search_events():
         """Keyword search across clipboard, window and command events, newest first."""
         try:
-            data = request.get_json() or {}
-            query_text = data.get('query', '')
-            event_types = data.get('types', ['clipboard', 'activity', 'commands'])  # Which tables to search
-            limit = data.get('limit', 50)
-            hours = data.get('hours')  # All time unless given
+            data = json_object()
+            query_text = text(data.get('query'))
+            event_types = [kind.name for kind in KINDS] if data.get('types') is None else texts(data['types'])
+            limit = whole(data.get('limit'), 50)
+            hours = whole(data.get('hours'), 0, high=MAX_HOURS)  # All time unless given
+            few_words(query_text.split())
             
             if not query_text:
                 return jsonify({'success': False, 'error': 'Query text required'}), 400
             
-            results = []
             since = datetime.utcnow() - timedelta(hours=hours) if hours else datetime.min
-            
+            results = []
+            for kind in KINDS:
+                if kind.name in event_types:
+                    results += [kind.item(e) for e in kind.model.query.filter(
+                        _matches_all_words(kind.searched, query_text), kind.model.timestamp >= since
+                    ).order_by(kind.model.timestamp.desc(), kind.model.id.desc()).limit(limit)]
 
-            # Search clipboard events
-            if 'clipboard' in event_types:
-                clipboard_results = ClipboardEvent.query.filter(
-                    _matches_all_words([ClipboardEvent.raw_content, ClipboardEvent.processed_summary,
-                                        ClipboardEvent.tags], query_text),
-                    ClipboardEvent.timestamp >= since
-                ).order_by(ClipboardEvent.timestamp.desc()).limit(limit).all()
-                
-                for e in clipboard_results:
-                    results.append({
-                        'type': 'clipboard',
-                        'id': e.id,
-                        'timestamp': utc_iso(e.timestamp),
-                        'title': f"{e.content_type}: {e.source_app or 'Unknown'}",
-                        'summary': e.processed_summary or (e.raw_content or '')[:100],
-                        'tags': e.tags.split(',') if e.tags else [],
-                        'relevance': 'high' if e.processed_summary and query_text.lower() in e.processed_summary.lower() else 'medium'
-                    })
-            
-            # Search activity events
-            if 'activity' in event_types:
-                activity_results = ActivityEvent.query.filter(
-                    _matches_all_words([ActivityEvent.window_title, ActivityEvent.application, ActivityEvent.url],
-                                       query_text),
-                    ActivityEvent.timestamp >= since
-                ).order_by(ActivityEvent.timestamp.desc()).limit(limit).all()
-                
-                for e in activity_results:
-                    results.append({
-                        'type': 'activity',
-                        'id': e.id,
-                        'timestamp': utc_iso(e.timestamp),
-                        'title': e.application,
-                        'summary': e.window_title,
-                        'tags': [e.application],
-                        'relevance': 'high'
-                    })
-            
-            # Search command events
-            if 'commands' in event_types:
-                command_results = CommandEvent.query.filter(
-                    _matches_all_words([CommandEvent.command], query_text),
-                    CommandEvent.timestamp >= since
-                ).order_by(CommandEvent.timestamp.desc()).limit(limit).all()
-                
-                for e in command_results:
-                    results.append({
-                        'type': 'command',
-                        'id': e.id,
-                        'timestamp': utc_iso(e.timestamp),
-                        'title': 'Shell Command',
-                        'summary': e.command,
-                        'tags': [f"exit:{e.exit_code}"] if e.exit_code is not None else [],
-                        'relevance': 'high'
-                    })
-            
-            # Sort by timestamp (newest first)
-            # As datetimes: the ISO strings sort wrong when only some have microseconds
-            results.sort(key=lambda x: datetime.fromisoformat(x['timestamp'].removesuffix('Z')), reverse=True)
-            
+            results = sorted(results, key=_item_order, reverse=True)[:limit]
             return jsonify({
                 'success': True,
                 'query': query_text,
                 'count': len(results),
-                'data': results[:limit]
+                'data': results
+            }), 200
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), error_status(e)
+    
+    
+    @app.route('/api/timeline', methods=['GET'])
+    def get_timeline():
+        """Everything captured within some minutes of one moment, oldest first."""
+        try:
+            try:
+                at = datetime.fromisoformat(request.args.get('at', ''))
+            except ValueError:
+                return jsonify({'success': False, 'error': 'at must be a time such as 2026-01-31T10:00:00Z'}), 400
+            if at.tzinfo:
+                at = at.astimezone(timezone.utc).replace(tzinfo=None)
+            window = timedelta(minutes=query_number('minutes', 10, low=1, high=24 * 60))
+            limit = query_number('limit', 100, low=1)
+            types = request.args.get('types')
+
+            items = []
+            for kind in KINDS:
+                if types is not None and kind.name not in types.split(','):
+                    continue
+                column, row = kind.model.timestamp, kind.model.id
+                # The nearest on each side, so a busy stretch before the moment cannot push out what came after
+                for side, order in (((column >= at - window) & (column < at), (column.desc(), row.desc())),
+                                    ((column >= at) & (column <= at + window), (column, row))):
+                    items += [kind.item(e) for e in kind.model.query.filter(side).order_by(*order).limit(limit)]
+            before = [item for item in items if _item_time(item) < at]
+            after = [item for item in items if _item_time(item) >= at]
+            data = sorted(before, key=_item_order)[-limit:] + sorted(after, key=_item_order)[:limit]
+            return jsonify({'success': True, 'data': data}), 200
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+
+    @app.route('/api/capture', methods=['GET'])
+    def get_capture_status():
+        """Whether capture is running, paused or stopped, by what it last said about itself."""
+        try:
+            status = db.session.get(CaptureStatus, 1)
+            state = status.state if status else 'stopped'
+            # It reports every 30 seconds; silence means it was killed or the machine slept
+            if status and datetime.utcnow() - status.seen_at > timedelta(seconds=90):
+                state = 'stopped'
+            return jsonify({
+                'success': True,
+                'state': state,
+                'last_seen': utc_iso(status.seen_at) if status else None
             }), 200
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500
-    
-    
+
+
     @app.route('/api/stats', methods=['GET'])
     def get_system_stats():
         """Get system statistics."""
         try:
-            hours = request.args.get('hours', 24, type=int)
+            hours = query_number('hours', 24, high=MAX_HOURS)
             since = datetime.utcnow() - timedelta(hours=hours)
             
             # Count events by type
             clipboard_count = ClipboardEvent.query.filter(
-                ClipboardEvent.created_at >= since
+                ClipboardEvent.timestamp >= since
             ).count()
             
             activity_count = ActivityEvent.query.filter(
-                ActivityEvent.created_at >= since
+                ActivityEvent.timestamp >= since
             ).count()
             
             command_count = CommandEvent.query.filter(
@@ -437,14 +519,14 @@ def register_extended_routes(app):
             ).count()
             
             ocr_count = OCRResult.query.filter(
-                OCRResult.created_at >= since
+                OCRResult.timestamp >= since
             ).count()
             
             # Get top applications
             top_apps = db.session.query(
                 ActivityEvent.application,
                 func.count(ActivityEvent.id).label('count')
-            ).filter(ActivityEvent.created_at >= since).group_by(
+            ).filter(ActivityEvent.timestamp >= since).group_by(
                 ActivityEvent.application
             ).order_by(desc(func.count(ActivityEvent.id))).limit(10).all()
             
@@ -452,7 +534,7 @@ def register_extended_routes(app):
             top_sources = db.session.query(
                 ClipboardEvent.source_app,
                 func.count(ClipboardEvent.id).label('count')
-            ).filter(ClipboardEvent.created_at >= since).group_by(
+            ).filter(ClipboardEvent.timestamp >= since).group_by(
                 ClipboardEvent.source_app
             ).order_by(desc(func.count(ClipboardEvent.id))).limit(10).all()
             
@@ -622,6 +704,24 @@ def register_extended_routes(app):
             return jsonify({'success': False, 'error': str(e)}), 500
     
     
+    @app.route('/api/clipboard/<int:event_id>/image', methods=['GET'])
+    def get_clipboard_image(event_id):
+        """The copied image of a clipboard event."""
+        try:
+            event = db.session.get(ClipboardEvent, event_id)
+            # Only the file name: the folder has another path inside Docker than on the machine that saved it
+            path = os.path.join(ocr_agent.IMAGE_DIR, os.path.basename(event.image_path)) if event and event.image_path else ''
+            if not os.path.isfile(path):
+                return jsonify({'success': False, 'error': 'Image not found'}), 404
+            response = send_file(path, mimetype='image/png')
+            # Otherwise any web page could show it in an <img>
+            response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+            response.headers['X-Content-Type-Options'] = 'nosniff'
+            return response
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+
     @app.route('/api/ocr/<int:clipboard_id>', methods=['GET'])
     def get_ocr_results(clipboard_id):
         """Get OCR results for a specific clipboard event."""

@@ -16,6 +16,7 @@ eggs/
 
 # Virtual environments
 .venv/
+.venv-mcp/
 venv/
 ENV/
 env/
@@ -87,3 +88,6 @@ Thumbs.db
 graphify-out/
 .audit/
 .proj/
+
+# ./backup.sh
+agentic-logger-*.tar.gz
