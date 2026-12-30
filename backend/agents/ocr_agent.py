@@ -68,6 +68,7 @@ SENSITIVE_PATTERNS = [
         r"\bbearer\s+[a-z0-9._~+/-]{10,}",
         r"\bauthorization[\"']?\s*[:=]\s*[\"']?(?:basic|token|digest|apikey)\s+\S+",
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----",
+        r"\bPrivate-Lines:\s*\d",  # PuTTY
         r"\b(credit card|ssn|social security)\b",
         r"\b(sk-[a-z0-9_-]{20,}|gh[pousr]_[a-z0-9]{36}|github_pat_[a-z0-9_]{20,}|A[KS]IA[0-9A-Z]{16})\b",
         # Stripe, Slack, GitLab, Google, npm, Hugging Face, SendGrid, PyPI
