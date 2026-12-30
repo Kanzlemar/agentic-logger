@@ -91,27 +91,6 @@ def test_timestamps_are_marked_as_utc(client):
     assert event['timestamp'].endswith('Z')
 
 
-def test_failed_summaries_do_not_block_newer_events(app):
-    from extensions import db
-    from llm_processor import ProcessingQueue
-    from models_extended import ClipboardEvent
-
-    with app.app_context():
-        db.session.query(ClipboardEvent).delete()
-        db.session.add_all([ClipboardEvent(raw_content=f'note {n}') for n in range(3)])
-        db.session.commit()
-        queue = ProcessingQueue(db)
-        queue.processor.generate_summary = lambda content, content_type: '' if content == 'note 0' else 'sum'
-        queue.processor.extract_tags = lambda content, summary: []
-        queue.processor.analyze_sentiment = lambda content: {}
-
-        first = queue.process_unprocessed_events(limit=1)
-        second = queue.process_unprocessed_events(limit=1)
-
-        assert first == {'processed': 0, 'failed': 1, 'skipped': 0}
-        assert second == {'processed': 1, 'failed': 0, 'skipped': 0}
-
-
 def test_session_counts_its_events(client):
     client.post('/api/sessions', json={'agent_id': 'counter'})
     client.post('/api/events', json={'event_type': 'info', 'agent_id': 'counter'})
@@ -421,56 +400,6 @@ def test_searches_survive_odd_rows(app, client, monkeypatch):
     assert keyword.status_code == 200 and keyword.get_json()['count'] == 1
 
 
-def test_failed_summaries_are_tried_again_later(app, monkeypatch):
-    import llm_processor
-    from extensions import db
-    from llm_processor import ProcessingQueue
-    from models_extended import ClipboardEvent
-
-    with app.app_context():
-        db.session.query(ClipboardEvent).delete()
-        db.session.add(ClipboardEvent(raw_content='needs a summary'))
-        db.session.commit()
-        queue = ProcessingQueue(db)
-        ollama_up = False
-        queue.processor.generate_summary = lambda content, content_type: 'sum' if ollama_up else ''
-        queue.processor.extract_tags = lambda content, summary: []
-        queue.processor.analyze_sentiment = lambda content: {}
-
-        assert queue.process_unprocessed_events(limit=1)['failed'] == 1
-        ollama_up = True
-        assert queue.process_unprocessed_events(limit=1)['processed'] == 0
-        monkeypatch.setattr(llm_processor, 'RETRY_AFTER', 0)
-        assert queue.process_unprocessed_events(limit=1)['processed'] == 1
-
-
-def test_summary_is_not_written_over_a_scrubbed_window(app):
-    from extensions import db
-    from llm_processor import ProcessingQueue
-    from models_extended import ClipboardEvent
-
-    with app.app_context():
-        event = ClipboardEvent(raw_content='plain note', event_metadata={'activity': {'window': 'API_KEY=abc'}})
-        db.session.add(event)
-        db.session.commit()
-        event_id = event.id
-        queue = ProcessingQueue(db)
-
-        def summary_while_scrubbing(content, content_type):
-            stored = db.session.get(ClipboardEvent, event_id)
-            stored.event_metadata = {'activity': {'window': '[SENSITIVE_CONTENT_FILTERED]'}}
-            db.session.commit()
-            return 'sum'
-
-        queue.processor.generate_summary = summary_while_scrubbing
-        queue.processor.extract_tags = lambda content, summary: ['tag']
-        queue.processor.analyze_sentiment = lambda content: {'mood': 'calm'}
-
-        assert queue.process_clipboard_event(event_id)
-        saved = db.session.get(ClipboardEvent, event_id).event_metadata
-        assert saved['activity']['window'] == '[SENSITIVE_CONTENT_FILTERED]' and saved['sentiment'] == {'mood': 'calm'}
-
-
 def test_scrub_drops_command_tags_and_clears_embedding(app):
     from sqlalchemy import text
     from extensions import db
@@ -773,8 +702,8 @@ def test_search_by_meaning_within_hours_when_older_events_match_better(app, clie
 
 def test_another_site_cannot_start_anything(client):
     evil = {'Origin': 'https://evil.example', 'Content-Type': 'text/plain'}
-    assert client.post('/api/processing/batch', headers=evil).status_code == 403
-    assert client.post('/api/processing/batch', headers={'Origin': 'null'}).status_code == 403
+    assert client.post('/api/events', headers=evil).status_code == 403
+    assert client.post('/api/events', headers={'Origin': 'null'}).status_code == 403
     assert client.delete('/api/clipboard/999999', headers={'Origin': 'http://127.0.0.1:3000'}).status_code == 404
     assert client.delete('/api/clipboard/999999').status_code == 404
 
@@ -804,96 +733,6 @@ def test_scrub_clears_a_summary_written_while_it_ran(app, monkeypatch):
         db.session.expire_all()
         assert (event.raw_content, event.processed_summary, event.tags) == ('[SENSITIVE_CONTENT_FILTERED]', None, None)
         db.session.delete(event)
-        db.session.commit()
-
-
-def test_api_analysis_leaves_filtered_and_finished_copies_alone(app, monkeypatch):
-    from extensions import db
-    from llm_processor import ProcessingQueue
-    from models_extended import ClipboardEvent, CommandEvent
-
-    with app.app_context():
-        hidden = ClipboardEvent(raw_content='[SENSITIVE_CONTENT_FILTERED]')
-        hidden_command = CommandEvent(command='[SENSITIVE_CONTENT_FILTERED]')
-        copy = ClipboardEvent(raw_content='being analysed by capture too')
-        db.session.add_all([hidden, hidden_command, copy])
-        db.session.commit()
-        ids = hidden.id, hidden_command.id, copy.id
-        queue = ProcessingQueue(db)
-
-        def capture_is_faster(content, content_type):
-            assert '[SENSITIVE' not in content
-            if content == 'being analysed by capture too':
-                stored = db.session.get(ClipboardEvent, ids[2])
-                stored.processed_summary, stored.tags = 'from capture', 'good,tags'
-                db.session.commit()
-            return 'from the API'
-
-        def no_tags(content, *args, **kwargs):
-            assert '[SENSITIVE' not in content
-            return []
-
-        monkeypatch.setattr(queue.processor, 'generate_summary', capture_is_faster)
-        monkeypatch.setattr(queue.processor, 'extract_tags', no_tags)
-        monkeypatch.setattr(queue.processor, 'analyze_sentiment', lambda content: {})
-        queue.process_unprocessed_events(limit=1000, event_type='all')
-        assert not queue.process_clipboard_event(ids[0]) and not queue.process_command_event(ids[1])
-
-        db.session.expire_all()
-        copy = db.session.get(ClipboardEvent, ids[2])
-        assert (copy.processed_summary, copy.tags) == ('from capture', 'good,tags')
-        assert db.session.get(ClipboardEvent, ids[0]).processed_summary is None
-        for model, event_id in ((ClipboardEvent, ids[0]), (CommandEvent, ids[1]), (ClipboardEvent, ids[2])):
-            db.session.delete(db.session.get(model, event_id))
-        db.session.commit()
-
-
-def test_api_does_not_analyse_without_the_model(monkeypatch):
-    import requests
-    from llm_processor import OllamaProcessor
-
-    class Response:
-        status_code = 200
-        models: list = []
-
-        def json(self):
-            return {'models': self.models}
-
-    monkeypatch.setattr(requests, 'get', lambda *a, **k: Response())
-    processor = OllamaProcessor(model='some-model')
-    assert not processor.is_available() and processor.generate_summary('short') == ''
-    Response.models = [{'name': 'some-model:latest'}]
-    assert processor.is_available()
-
-
-def test_api_batch_goes_on_when_a_copy_is_deleted_meanwhile(app, monkeypatch):
-    from extensions import db
-    from llm_processor import ProcessingQueue
-    from models_extended import ClipboardEvent
-
-    with app.app_context():
-        copies = [ClipboardEvent(raw_content=f'batch copy {i}', tags='from,capture') for i in range(3)]
-        db.session.add_all(copies)
-        db.session.commit()
-        ids = [copy.id for copy in copies]
-        queue = ProcessingQueue(db)
-
-        def summary(content, content_type):
-            if content != 'batch copy 0':
-                return 'sum'
-            ClipboardEvent.query.filter_by(id=ids[0]).delete(synchronize_session=False)
-            db.session.commit()
-            return ''
-
-        monkeypatch.setattr(queue.processor, 'generate_summary', summary)
-        monkeypatch.setattr(queue.processor, 'extract_tags', lambda content, summary: ['api'])
-        monkeypatch.setattr(queue.processor, 'analyze_sentiment', lambda content: {})
-        queue.process_unprocessed_events(limit=1000)
-        db.session.expire_all()
-        for event_id in ids[1:]:
-            copy = db.session.get(ClipboardEvent, event_id)
-            assert (copy.processed_summary, copy.tags) == ('sum', 'from,capture')
-            db.session.delete(copy)
         db.session.commit()
 
 

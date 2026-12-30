@@ -1381,10 +1381,9 @@ print([is_excluded({'window_title': title}) for title in ('my bank - x', 'notes'
     ({'EXCLUDE_WINDOWS': ''}, '''from agents.orchestrator import is_excluded
 print(is_excluded({'window_title': '[InPrivate] page'}), is_excluded({'window_title': 'notes'}))''', 'True False'),
     ({'IMAGE_DIR': '$HOME/my shots'}, 'from agents.ocr_agent import IMAGE_DIR; print(IMAGE_DIR)', '/home/me/my shots'),
-    ({'OLLAMA_URL': '10.0.0.5:11434/', 'OLLAMA_MODEL': ''}, '''import llm_processor
-from agents.llm_processor import OLLAMA_URL, OLLAMA_MODEL
-print(OLLAMA_URL, OLLAMA_MODEL, llm_processor.OLLAMA_URL)''',
-     'http://10.0.0.5:11434 qwen3.5:4b http://10.0.0.5:11434'),
+    ({'OLLAMA_URL': '10.0.0.5:11434/', 'OLLAMA_MODEL': ''}, '''from agents.llm_processor import OLLAMA_URL, OLLAMA_MODEL
+print(OLLAMA_URL, OLLAMA_MODEL)''',
+     'http://10.0.0.5:11434 qwen3.5:4b'),
     ({'OLLAMA_URL': ''}, 'from agents.llm_processor import OLLAMA_URL; print(OLLAMA_URL)', 'http://localhost:11434'),
 ])
 def test_settings_as_people_type_them(env, code, expected):
