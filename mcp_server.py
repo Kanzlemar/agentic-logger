@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backend'))
 
-from agents.ocr_agent import filter_picture_text  # noqa: E402
+from agents.ocr_agent import filter_command, filter_picture_text  # noqa: E402
 
 API_URL = os.getenv('AGENTIC_LOGGER_API', 'http://localhost:8000').rstrip('/')
 LOG_FILE = os.path.expanduser('~/.local/share/agentic_logger/mcp.log')
@@ -92,6 +92,7 @@ def as_reply(items: list[dict], limit: int, start: int = 0) -> dict[str, Any]:
             break
         event = {'kind': kind, 'time': item['timestamp'], 'text': clean(item['text'])}
         if kind == 'commands':
+            event['text'] = filter_command(event['text'])
             event['folder'] = clean(item['folder']) or None
             event['exit_code'] = item['exit_code']
         else:
