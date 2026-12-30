@@ -73,7 +73,10 @@ def test_credentials_are_filtered(text):
                                   'echo "$PW" | docker login -u me --password-stdin', 'echo  $PW | docker login --password-stdin',
                                   'printf "%s"  "$PW" | docker login --password-stdin',
                                   'cat pw.txt | docker login --password-stdin', 'docker login --password-stdin < pw.txt',
-                                  'docker login --password-stdin <<< "$PW"',
+                                  'docker login --password-stdin <<< "$PW"', 'docker login --password-stdin ghcr.io <<< "$PW"',
+                                  'echo "Logging in" && aws ecr get-login-password | docker login --password-stdin x',
+                                  'echo "Logging in"; cat pw.txt | docker login -u me --password-stdin',
+                                  'if [ -z "$T" ]; then echo "none"; exit 1; fi; echo "$T" | docker login --password-stdin',
                                   'see the login page, then run cp -p a b', 'aws configure set region eu-west-1'])
 def test_ordinary_text_is_kept(text):
     assert filter_sensitive_content(text) == text
@@ -108,6 +111,9 @@ def test_ordinary_text_is_kept(text):
                                   "printf '%s' 'hunter2' | podman login ghcr.io -u me --password-stdin",
                                   'echo -n hunter2 | gpg --batch --passphrase-fd 0 -d a.gpg',
                                   'docker login -u me --password-stdin <<< "hunter2"',
+                                  'docker login -u me --password-stdin ghcr.io <<< "hunter2"',
+                                  'gpg --batch --passphrase-fd 0 -d a.gpg <<< hunter2',
+                                  'cd app && echo hunter2 | docker login -u me --password-stdin && docker push x',
                                   'docker exec db mysql -u root -phunter2', 'curl -u me:pw https://x'])
 def test_more_credentials_are_replaced(text):
     assert filter_sensitive_content(text) == SENSITIVE_PLACEHOLDER
