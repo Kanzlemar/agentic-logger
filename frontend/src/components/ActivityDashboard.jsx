@@ -110,7 +110,7 @@ const ActivityDashboard = () => {
       },
     } : current);
     setSearchResults((results) => results.filter((r) => !(r.type === eventType && r.id === eventId)));
-    if (eventType === 'clipboard') setSemanticResults((results) => results.filter((r) => r.event?.id !== eventId));
+    setSemanticResults((results) => results.filter((r) => !(r.type === eventType && r.event.id === eventId)));
     setSelectedEvent(null);
     load();  // A refresh asked for before the delete would bring it back
   };
@@ -228,7 +228,7 @@ const ActivityDashboard = () => {
                 if (e.key === 'Enter') search(!e.shiftKey);
               }}
               className="search-input"
-              title="Press Enter to search the clipboard by meaning, Shift+Enter to find exact words anywhere"
+              title="Press Enter to search by meaning, Shift+Enter to find exact words anywhere"
             />
             <button onClick={() => search(true)} className="search-button" title="Search by meaning" aria-label="Search by meaning">🧠</button>
             <button onClick={() => search(false)} className="search-button" title="Search exact words" aria-label="Search exact words">🔍</button>
@@ -460,18 +460,23 @@ const ActivityDashboard = () => {
                       <div
                         key={idx}
                         className="search-result-card semantic-result"
-                        {...clickable(() => openEvent('clipboard', result.event.id))}
+                        {...clickable(() => openEvent(result.type, result.event.id))}
                       >
                         <div className="result-header">
+                          <span className="result-type">{result.type}</span>
                           <span className="result-relevance">
                             Similarity: {(result.similarity * 100).toFixed(1)}%
                           </span>
-                          <CopyButton eventType="clipboard" eventId={result.event.id} />
+                          {result.type !== 'activity' && <CopyButton eventType={result.type} eventId={result.event.id} />}
                         </div>
-                        <div className="result-title">{result.event.app || 'Unknown App'}</div>
-                        <div className="result-summary">{result.event.content}</div>
+                        <div className="result-title">
+                          {{ clipboard: result.event.app, activity: result.event.application, command: 'Command' }[result.type] || 'Unknown App'}
+                        </div>
+                        <div className="result-summary">
+                          {result.event.content || result.event.window_title || result.event.command}
+                        </div>
                         <div className="result-tags">
-                          {result.event.tags.map((tag, i) => (
+                          {(result.event.tags || []).map((tag, i) => (
                             <span key={i} className="result-tag">{tag}</span>
                           ))}
                         </div>

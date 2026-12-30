@@ -1,24 +1,14 @@
 services:
   # Frontend UI
   ui:
-    image: node:24-alpine
+    build: ./frontend
     container_name: agentic-logger-ui
+    init: true  # Passes the stop signal on, or every stop takes 10 seconds
     ports:
       - "127.0.0.1:3000:3000"
-    environment:
-      - REACT_APP_API_URL=http://localhost:8000
-    volumes:
-      - ./frontend:/app
-      # Its own, or the one on the host would belong to root and hold packages for another system
-      - frontend_modules:/app/node_modules
-    working_dir: /app
-    command: sh -c "npm install && npm start -- --host"
     restart: unless-stopped
     depends_on:
       - backend
-    # On Fedora and others SELinux would keep the container from reading the folders of this repo
-    security_opt:
-      - label=disable
     networks:
       - agentic-network
 
@@ -67,7 +57,7 @@ services:
 
   # PostgreSQL Database
   postgres:
-    image: postgres:15-alpine
+    build: ./postgres
     container_name: agentic-logger-postgres
     restart: unless-stopped
     environment:
@@ -93,7 +83,6 @@ services:
 volumes:
   postgres_data:
   huggingface_cache:
-  frontend_modules:
 
 networks:
   agentic-network:

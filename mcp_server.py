@@ -90,13 +90,14 @@ def as_reply(items: list[dict], limit: int, start: int = 0) -> dict[str, Any]:
         if len(events) == limit:
             full = True
             break
-        event = {'kind': kind, 'time': item['timestamp'], 'text': clean(item['text'])}
+        text = item.get('text') or item.get('content') or item.get('window_title') or item.get('command')
+        event = {'kind': kind, 'time': item['timestamp'], 'text': clean(text)}
         if kind == 'commands':
             event['text'] = filter_command(event['text'])
-            event['folder'] = clean(item['folder']) or None
+            event['folder'] = clean(item.get('folder')) or None
             event['exit_code'] = item['exit_code']
         else:
-            event['app'] = clean(item['app']) or None
+            event['app'] = clean(item.get('app') or item.get('application')) or None
         size += len(json.dumps(event, ensure_ascii=False))
         if size > MAX_REPLY:
             full = True
@@ -117,14 +118,22 @@ def log_call(tool: str, arguments: dict, count: int):
                               **arguments, 'events': count}) + '\n')
 
 
-def search_history(query: str, days: int = 7, limit: int = 10) -> dict[str, Any]:
+def search_history(query: str, days: int = 7, limit: int = 10, by_meaning: bool = False) -> dict[str, Any]:
     """Find past commands (and copies and windows, if shared) that contain every word of the query, newest first.
+    With by_meaning, the closest in meaning instead, best first: for when the exact words are not known.
     Looks at the last 7 days unless days is given, 30 at most."""
     days, limit = between(days, 1, MAX_DAYS), between(limit, 1, MAX_ITEMS)
-    found = call_api('/api/search', {'query': query, 'types': [KINDS[kind] for kind in shared_kinds()],
-                                     'hours': days * 24, 'limit': limit + 1})  # One more tells whether there are more
-    reply = as_reply(found['data'], limit)
-    log_call('search_history', {'query': clean(query), 'days': days}, len(reply['events']))
+    # One more than asked for tells whether there are more
+    question = {'query': query, 'types': [KINDS[kind] for kind in shared_kinds()], 'hours': days * 24, 'limit': limit + 1}
+    if not question['types']:
+        items = []  # For the API, no types means all of them
+    elif by_meaning:
+        items = [{**result['event'], 'type': result['type']}
+                 for result in call_api('/api/search/semantic', {**question, 'min_similarity': 0.2})['results']]
+    else:
+        items = call_api('/api/search', question)['data']
+    reply = as_reply(items, limit)
+    log_call('search_history', {'query': clean(query), 'days': days, 'by_meaning': by_meaning}, len(reply['events']))
     return reply
 
 

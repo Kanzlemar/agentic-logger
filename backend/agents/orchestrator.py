@@ -4,16 +4,15 @@ Orchestrator Agent - The one event pipeline: capture, analyse, save
 import hashlib
 import json
 import os
-import platform
 import queue
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
-import psutil
-from sqlalchemy import Text, cast, or_
+from sqlalchemy import Text, cast, exists, func, or_
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import aliased
 
 import images
 
@@ -124,6 +123,7 @@ class EventOrchestrator:
         # Whether copies may lack an embedding, and whether the last one asked for came
         self.embeddings_missing = True
         self.embeddings_work = True
+        self.embed_again_at = 0.0  # For commands and windows, after the model could not be loaded
 
         self.running = False
 
@@ -190,29 +190,6 @@ class EventOrchestrator:
                     print(f"   Giving up on an event that cannot be saved: {e}")
                 self.waiting.pop(0)
 
-    @staticmethod
-    def _system_info() -> Dict[str, Any]:
-        return {
-            'hostname': os.getenv('HOSTNAME', 'unknown'),
-            'user': os.getenv('USER', 'unknown'),
-            'os': platform.system(),
-            'os_version': platform.release(),
-            'machine': platform.machine(),
-            'python_version': platform.python_version(),
-        }
-
-    def _system_state(self) -> Dict[str, Any]:
-        try:
-            return {
-                # Measuring takes this long for each event; hundreds of commands may have to be saved before a stop
-                'cpu_percent': psutil.cpu_percent(interval=0.1 if self.running else None),
-                'memory_percent': psutil.virtual_memory().percent,
-                'disk_percent': psutil.disk_usage('/').percent,
-                'process_count': len(psutil.pids()),
-            }
-        except Exception as e:
-            return {'error': str(e)}
-
     def _content_metadata(self, content: str) -> Dict[str, Any]:
         return {
             'content_length': len(content),
@@ -252,8 +229,6 @@ class EventOrchestrator:
             image_path=image_path,
             event_metadata={
                 'content': self._content_metadata(content),
-                'system': self._system_state(),
-                'system_info': self._system_info(),
                 'activity': {
                     'app': activity.get('application') if activity else None,
                     'window': activity.get('window_title') if activity else None,
@@ -457,6 +432,35 @@ class EventOrchestrator:
             self.analysis_queue.put(event_id)
         return len(ids)
 
+    def embed_new_texts(self, limit: int = 500) -> int:
+        """Embed the newest commands and window titles semantic search does not know yet, each distinct text once"""
+        embedded = 0
+        with self.app.app_context():
+            for column in (CommandEvent.command, ActivityEvent.window_title):
+                model = column.class_
+                known = aliased(model)
+                known_text = getattr(known, column.key)
+                newest = self.db.session.query(func.max(model.id), column).filter(
+                    model.embedding.is_(None),
+                    column.notin_(['', SENSITIVE_PLACEHOLDER]),
+                    ~exists().where(known_text == column, known.embedding.isnot(None)),
+                ).group_by(column).order_by(func.max(model.id).desc()).limit(limit).all()
+                # End the read transaction before the slow part
+                self.db.session.commit()
+                embeddings = self.llm_processor.generate_embeddings([text for _, text in newest]) if newest else None
+                if newest and not embeddings:
+                    # Without the model or the internet each try takes over a minute, and cleanup waits for it
+                    self.embed_again_at = time.monotonic() + 600
+                    break
+                self.embeddings_work = self.embeddings_work or bool(embeddings)
+                # By id, as scrub locks them: each would otherwise wait for a row the other holds
+                for (event_id, text), embedding in sorted(zip(newest, embeddings or []), key=lambda pair: pair[0][0]):
+                    # Only while the text is unchanged: a scrub or delete meanwhile wins
+                    embedded += model.query.filter(model.id == event_id, column == text) \
+                        .update({'embedding': embedding}, synchronize_session=False)
+                self.db.session.commit()
+        return embedded
+
     def remove_deleted_images(self):
         """Remove image files of events deleted through the API, which cannot reach this folder, or never saved"""
         with self._image_lock, self.app.app_context():
@@ -533,6 +537,8 @@ class EventOrchestrator:
                 if self.embeddings_missing and self.embeddings_work and not self.analysis_queue.unfinished_tasks:
                     self.queue_unfinished_analysis()
                 self.queue_missing_summaries()
+                if time.monotonic() >= self.embed_again_at:
+                    self.embed_new_texts()
             except Exception as e:
                 # The failed app context already removed its session, which rolled it back
                 print(f"   Cleanup failed: {e}")
@@ -577,8 +583,6 @@ class EventOrchestrator:
             url=activity_data.get('url'),
             event_metadata=json.dumps({
                 'timestamp': utc_iso(activity_data['timestamp']),
-                'system': self._system_state(),
-                'system_info': self._system_info(),
             })
         ))
 
@@ -601,8 +605,6 @@ class EventOrchestrator:
             event_metadata=json.dumps({
                 'shell': command_data.get('shell'),
                 'timestamp': utc_iso(command_data['timestamp']),
-                'system': self._system_state(),
-                'system_info': self._system_info(),
                 'duration': command_data.get('duration'),
             })
         ))

@@ -31,7 +31,7 @@ echo "✅ Environment configured"
 
 # Folders shared with the containers. Made here, because Docker would make them owned by root
 IMAGES=$(./image-folder.sh)
-"${AS_USER[@]}" mkdir -p logs backend/logs frontend/node_modules "$IMAGES"
+"${AS_USER[@]}" mkdir -p logs backend/logs "$IMAGES"
 
 echo "✅ Directories created"
 
@@ -49,7 +49,6 @@ docker compose exec -T postgres psql -qU postgres -v ON_ERROR_STOP=1 <<'SQL'
 \getenv password POSTGRES_PASSWORD
 ALTER USER postgres PASSWORD :'password';
 SQL
-docker compose rm -sf ui  # A new one installs the packages an update needs
 docker compose up -d
 
 # Wait until the API answers through its own health check
@@ -64,7 +63,7 @@ if [ "$HEALTH" != healthy ]; then
     docker compose logs --tail 20 backend
     exit 1
 fi
-echo "✅ Services started. The dashboard takes up to a minute more the first time."
+echo "✅ Services started"
 
 # After an update, a running capture still has the old code
 if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/agentic-logger.service" ]; then

@@ -26,7 +26,7 @@ git clone https://github.com/jayhemnani9910/agentic-logger && cd agentic-logger 
 
 The dashboard is now at <http://localhost:3000>.
 
-To update later, run `git pull && ./setup.sh`. The pull alone is not enough: the containers have to be rebuilt too. Then stop and start `./capture.sh`, unless it starts by itself at login.
+To update later, run `git pull && ./setup.sh`. The pull alone is not enough: the containers have to be rebuilt too. Then stop and start `./capture.sh`, unless it starts by itself at login. Before you go back to a version older than this one, run `docker compose exec postgres psql -U postgres agentic_logger -c 'DROP EXTENSION vector CASCADE'`, or its database refuses to save anything. Nothing is lost by it: this version fills the search in again.
 
 ## Start capturing
 
@@ -102,7 +102,7 @@ flowchart LR
 
 The dashboard refreshes itself every 10 seconds, and says at the top when capture is paused or not running. Copy anything back with one click, also pictures, filter a list by text, app or kind, or show only the commands that failed. What counts as code is a guess from how its lines look.
 
-Search in two ways: press Enter to search the clipboard by meaning, or Shift+Enter to find exact words in copies, windows and commands. Both look at all time; the period is for the lists and Stats. Searching by meaning compares every copy, which takes about a second for each 5,000. Of a long copy only the start, about 200 words, counts there; use Shift+Enter for the rest.
+Search in two ways: press Enter to search by meaning, or Shift+Enter to find exact words in copies, windows and commands. Both look at all time; the period is for the lists and Stats. Of a long copy only the start, about 200 words, counts in the search by meaning; use Shift+Enter for the rest.
 
 Open any event and choose **Around this moment** to see what you copied, looked at and ran in the 10 minutes before and after it, for example the page and the error that led to a fix.
 
@@ -154,7 +154,7 @@ An agent such as Claude Code can look up past commands by itself over MCP, read-
 
 ## Backup
 
-`./backup.sh` saves the whole history, images included, to one file, and `./backup.sh restore <file>` puts it back. The file is not encrypted.
+`./backup.sh` saves the whole history, images included, to one file, and `./backup.sh restore <file>` puts it back. The file is not encrypted. Restoring needs a database with pgvector, as the one here; `postgres:15-alpine` alone refuses it.
 
 ## Configuration
 
@@ -170,7 +170,7 @@ Copy `.env.example` to `.env` to change a setting. All are optional. Run `./setu
 | `TRUSTED_HOSTS` | `localhost,127.0.0.1` | Host names the API answers to. Add to these two: the dashboard and the health check need `localhost` |
 | `IMAGE_DIR` | `~/.local/share/agentic_logger/images` | Where copied images are kept. To change it, stop capture and move the images there first, or the old ones are neither shown nor deleted |
 | `EXCLUDE_WINDOWS` | None | More windows to save nothing from, besides private browser windows: words in the title or app name, without quotes, for example `KeePassXC,My Bank` |
-| `RETENTION_DAYS` | `0` (keep everything) | Capture deletes the copies, images, windows and commands it saved that are older than this many days. Events that agents sent to `/api/events` stay |
+| `RETENTION_DAYS` | `0` (keep everything) | Capture deletes the copies, images, windows and commands it saved that are older than this many days. Events that agents sent to `/api/events` stay. Search by meaning takes about 8 KB for each different copy, window title and command |
 
 ## API
 
@@ -180,7 +180,8 @@ Copy `.env.example` to `.env` to change a setting. All are optional. Run `./setu
 | `GET /api/clipboard/<id>/details` (also `activity`, `commands`) | One event in full |
 | `GET /api/clipboard/<id>/image` | The copied image |
 | `POST /api/search` | Search everything captured |
-| `POST /api/search/semantic`, `/api/search/keywords` | Search the clipboard |
+| `POST /api/search/semantic` | Search copies, windows and commands by meaning; `types` picks some of them |
+| `POST /api/search/keywords` | Search the clipboard for any of the words |
 | `GET /api/timeline?at=<time>&minutes=10` | Everything around one moment |
 | `GET /api/capture` | Whether capture is running, paused or stopped |
 | `GET /api/stats` | Capture counts and top apps |

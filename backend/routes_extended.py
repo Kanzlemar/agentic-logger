@@ -164,6 +164,12 @@ def register_extended_routes(app):
                 return jsonify({'success': False, 'error': 'Event not found'}), 404
 
             image_path = getattr(event, 'image_path', None)
+            text_column = {'activity': ActivityEvent.window_title, 'commands': CommandEvent.command}.get(kind)
+            if text_column is not None and event.embedding:
+                # It stands for all events with this text, so search still finds the others
+                twin = model.query.filter(text_column == getattr(event, text_column.key), model.id != event_id).first()
+                if twin and not twin.embedding:
+                    twin.embedding = event.embedding
             db.session.delete(event)
             # Always queued: capture removes the file only once no event uses it
             if image_path:
@@ -742,28 +748,3 @@ def register_extended_routes(app):
             }), 200
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500
-    
-    
-    @app.route('/api/health/extended', methods=['GET'])
-    def extended_health_check():
-        """Check health of extended features."""
-        try:
-            checks = {
-                'clipboard_table': db.session.query(ClipboardEvent).first() is not None,
-                'activity_table': db.session.query(ActivityEvent).first() is not None,
-                'command_table': db.session.query(CommandEvent).first() is not None,
-                'ocr_table': db.session.query(OCRResult).first() is not None,
-            }
-            
-            return jsonify({
-                'success': True,
-                'status': 'healthy',
-                'checks': checks,
-                'timestamp': datetime.utcnow().isoformat()
-            }), 200
-        except Exception as e:
-            return jsonify({
-                'success': False,
-                'status': 'unhealthy',
-                'error': str(e)
-            }), 500

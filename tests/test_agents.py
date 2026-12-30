@@ -1705,6 +1705,30 @@ def test_bash_hook_works_where_the_history_date_is_read_only(hooked, tmp_path):
     assert [c['command'] for c in hooked.read_new_commands()] == ['echo one', 'echo "a\nb"']
 
 
+def test_a_working_model_for_commands_brings_back_embeddings_for_copies(app, orchestrator, monkeypatch):
+    from extensions import db
+    from models_extended import ActivityEvent, CommandEvent
+
+    orchestrator.embeddings_work = False
+    with app.app_context():
+        db.session.add(CommandEvent(command='echo modelback'))
+        db.session.commit()
+        db.session.add(ActivityEvent(window_title='modelback'))
+        db.session.commit()
+    tries = []
+    monkeypatch.setattr(orchestrator.llm_processor, 'generate_embeddings', tries.append)
+    orchestrator.embed_new_texts()
+    # Not once more for windows: a try without the model takes over a minute
+    assert not orchestrator.embeddings_work and len(tries) == 1 and orchestrator.embed_again_at > time.monotonic() + 500
+    monkeypatch.setattr(orchestrator.llm_processor, 'generate_embeddings', lambda texts: [[0.1] * 384 for _ in texts])
+    orchestrator.embed_new_texts()
+    assert orchestrator.embeddings_work
+    with app.app_context():
+        CommandEvent.query.filter_by(command='echo modelback').delete()
+        ActivityEvent.query.filter_by(window_title='modelback').delete()
+        db.session.commit()
+
+
 def test_copies_go_on_while_a_picture_is_read(app, orchestrator, monkeypatch):
     import threading
     from datetime import datetime
@@ -1863,14 +1887,6 @@ def test_stopping_saves_the_commands_already_read(logger):
     assert saving.wait(5)
     command_logger.stop()
     assert saved == ['echo one', 'echo two']
-
-
-def test_events_saved_during_a_stop_do_not_wait_to_measure_the_cpu(orchestrator, monkeypatch):
-    waits = []
-    monkeypatch.setattr('agents.orchestrator.psutil.cpu_percent', lambda interval: waits.append(interval) or 1.0)
-    for orchestrator.running in (True, False):
-        assert orchestrator._system_state()['cpu_percent'] == 1.0
-    assert waits == [0.1, None]
 
 
 def test_a_command_from_just_before_a_pause_is_saved(app, orchestrator, tmp_path):

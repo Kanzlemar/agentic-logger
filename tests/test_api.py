@@ -643,6 +643,71 @@ def test_clipboard_kinds_can_be_filtered(app, client):
         assert [event['raw_content'] for event in found] == [f'kind {kind}']
 
 
+def test_semantic_search_finds_commands_and_windows_once(app, client, monkeypatch):
+    import search
+    from agents.orchestrator import EventOrchestrator
+    from extensions import db
+    from models_extended import ActivityEvent, CommandEvent
+
+    monkeypatch.setattr('agents.llm_processor.LLMProcessor._check_ollama', lambda self: False)
+    orchestrator = EventOrchestrator(app, db)
+    vectors = {'git reset --soft HEAD~1': 1.0, 'ls': 0.1, 'Undo a commit - Browser': 0.8}
+    # 384 numbers like the real model, so PostgreSQL compares them itself when it can
+    def embed(texts):
+        return [[vectors.get(text, 0.0), 1 - vectors.get(text, 0.0)] + [0.0] * 382 for text in texts]
+    monkeypatch.setattr(orchestrator.llm_processor, 'generate_embeddings', embed)
+    monkeypatch.setattr(search.embedder, 'generate_embedding', lambda text: [1.0] + [0.0] * 383)
+
+    with app.app_context():
+        rows = [CommandEvent(command=command) for command in ('git reset --soft HEAD~1', 'ls', 'git reset --soft HEAD~1')]
+        rows.append(ActivityEvent(window_title='Undo a commit - Browser', application='Browser'))
+        for row in rows:
+            db.session.add(row)
+            db.session.commit()
+        newest = rows[2].id
+        db.session.commit()  # So what the other session writes is seen here
+
+        orchestrator.embed_new_texts()
+        assert orchestrator.embed_new_texts() == 0
+        same = CommandEvent.query.filter_by(command='git reset --soft HEAD~1')
+        assert [row.embedding is not None for row in same.order_by(CommandEvent.id)] == [False, True]
+        db.session.commit()
+
+        # Another one of the same: found without embedding it again, and it is the one shown
+        again = CommandEvent(command='git reset --soft HEAD~1')
+        db.session.add(again)
+        db.session.commit()
+        assert orchestrator.embed_new_texts() == 0 and again.id > newest
+        newest = again.id
+        rows.append(again)
+        db.session.commit()
+
+    results = client.post('/api/search/semantic', json={'query': 'undo last commit', 'min_similarity': 0.5}).get_json()['results']
+    assert [(result['type'], result['event']['id']) for result in results[:1]] == [('command', newest)]
+    assert [result['type'] for result in results] == ['command', 'activity']
+    only = client.post('/api/search/semantic', json={'query': 'undo', 'types': ['activity']}).get_json()['results']
+    assert {result['type'] for result in only} == {'activity'}
+
+    with app.app_context():
+        for row in rows:
+            db.session.delete(db.session.merge(row))
+        db.session.commit()
+
+
+def test_scrub_clears_command_embeddings(app):
+    from extensions import db
+    from models_extended import CommandEvent
+    from scrub import scrub
+
+    with app.app_context():
+        command = CommandEvent(command='export API_KEY=abc123', embedding=[1.0])
+        db.session.add(command)
+        db.session.commit()
+        scrub(apply=True)
+        assert db.session.get(CommandEvent, command.id).embedding is None
+        db.session.delete(command)
+
+
 def test_capture_status_shows_a_pause_and_a_dead_capture(app, client, tmp_path, monkeypatch):
     from datetime import datetime, timedelta
     from agents.orchestrator import EventOrchestrator
@@ -664,6 +729,45 @@ def test_capture_status_shows_a_pause_and_a_dead_capture(app, client, tmp_path, 
     assert state() == 'stopped'
     with app.app_context():
         db.session.delete(db.session.get(CaptureStatus, 1))
+        db.session.commit()
+
+
+def test_search_by_meaning_within_hours_when_older_events_match_better(app, client, monkeypatch):
+    import search
+    from datetime import datetime, timedelta
+    from extensions import db
+    from models_extended import ClipboardEvent, CommandEvent
+
+    monkeypatch.setattr(search.embedder, 'generate_embedding', lambda text: [1.0] + [0.0] * 383)
+    exact, close = [1.0] + [0.0] * 383, [1.0, 0.5] + [0.0] * 382
+    now = datetime.utcnow()
+    with app.app_context():
+        saved = [ClipboardEvent(raw_content='meanold', embedding=exact, timestamp=now - timedelta(days=9)) for _ in range(30)]
+        saved += [CommandEvent(command=f'meanold {i}', embedding=exact, timestamp=now - timedelta(days=9)) for i in range(30)]
+        saved += [ClipboardEvent(raw_content='meannew', embedding=close, timestamp=now),
+                  CommandEvent(command='meanrun', working_directory='/recent', timestamp=now),
+                  # Saved later but run earlier: a shell that wrote its history when it closed
+                  CommandEvent(command='meanrun', working_directory='/before', embedding=close, timestamp=now - timedelta(days=9))]
+        db.session.add_all(saved)
+        db.session.commit()
+        ids = [(type(event), event.id) for event in saved]
+        holder, twin = saved[-1].id, saved[-2].id
+
+    def find(**more):
+        return client.post('/api/search/semantic', json={'query': 'x', 'limit': 2, **more}).get_json()['results']
+
+    recent = {(r['type'], r['event'].get('command') or r['event'].get('content')): r['event'] for r in find(hours=24)}
+    assert len(recent) == 2 and recent[('command', 'meanrun')]['folder'] == '/recent'
+    assert find(types=[]) == []
+
+    # The deleted run held the embedding for both
+    assert client.delete(f'/api/commands/{holder}').status_code == 200
+    assert twin in [r['event']['id'] for r in find(hours=24, types=['commands'])]
+
+    with app.app_context():
+        for model, event_id in ids:
+            if event_id != holder or model is not CommandEvent:
+                db.session.delete(db.session.get(model, event_id))
         db.session.commit()
 
 
