@@ -1,4 +1,5 @@
 import os
+import sys
 import shutil
 import time
 
@@ -2422,3 +2423,23 @@ def test_only_the_start_of_a_big_copy_goes_to_the_search_model():
     processor.embedding_model = SimpleNamespace(encode=lambda texts: given.extend(texts) or numpy.array([[1.0]]))
     assert processor.generate_embedding(' ' * 20_000 + 'start ' + 'x' * 1_000_000) == [1.0]
     assert given[0].startswith('start x') and len(given[0]) == 10_000
+
+
+@pytest.mark.parametrize('downloaded, loads', [(True, [True]), (False, [True, False])])
+def test_a_downloaded_search_model_is_loaded_without_asking_the_network(monkeypatch, downloaded, loads):
+    from types import SimpleNamespace
+    import numpy
+    from agents.llm_processor import LLMProcessor
+
+    asked = []
+
+    def load(name, local_files_only=False):
+        asked.append(local_files_only)
+        if local_files_only and not downloaded:
+            raise OSError('not in the cache')
+        return SimpleNamespace(encode=lambda texts: numpy.array([[1.0]]))
+
+    monkeypatch.setitem(sys.modules, 'sentence_transformers', SimpleNamespace(SentenceTransformer=load))
+    processor = LLMProcessor()
+    assert processor.generate_embedding('a') == processor.generate_embedding('b') == [1.0]
+    assert asked == loads
