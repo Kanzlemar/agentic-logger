@@ -893,6 +893,7 @@ def test_a_text_copied_often_counts_once_in_the_search_by_meaning(app, client, m
 
     monkeypatch.setattr(search.embedder, 'generate_embedding', lambda text: [1.0, 0.0, 0.0])
     with app.app_context():
+        db.session.query(ClipboardEvent).delete()  # It checks every result, so no copies of other tests
         copies = [ClipboardEvent(content_type='text', raw_content=text, embedding=embedding) for text, embedding in
                   [('often copied', [1.0, 0.0, 0.0])] * 120 + [('copied once', [0.9, 0.1, 0.0])]]
         db.session.add_all(copies)
