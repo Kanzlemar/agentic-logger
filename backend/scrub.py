@@ -94,7 +94,8 @@ def scrub(apply: bool = False, remove_images: bool = True) -> dict:
             if _scrub_fields(event, WINDOW_FIELDS):
                 found['activity'].append(event.id)
         for event in _in_steps(CommandEvent, apply):
-            if _scrub_fields(event, ('command', 'working_directory'), filter_command):
+            scrubbed = _scrub_fields(event, ('command',), filter_command)
+            if _scrub_fields(event, ('working_directory',)) or scrubbed:
                 # Tags the summary queue made from the command
                 metadata = _metadata_dict(event.event_metadata)
                 if metadata.pop('command_tags', None) is not None:

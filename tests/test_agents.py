@@ -2453,7 +2453,7 @@ def test_a_private_key_pasted_into_a_bash_without_the_hook_is_not_saved(app, orc
     from scrub import scrub
 
     key = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gt'
-    kept = ['cat > key <<EOF', 'EOF', 'sha256sum -c ' + 'a1' * 32, 'cd /home/me/Projects/2026/Something/Very/Long/That/Goes/On/And/On']
+    kept = ['cat > key <<EOF', 'EOF', 'sha256sum -c ' + 'a1' * 32, '/home/me/Projects/2026/Something/Very/Long/That/Goes/On/run']
     logger = CommandLogger()
     for command in logger._parse_bash_history([kept[0], '-----BEGIN OPENSSH PRIVATE KEY-----', key, *kept[1:]]):
         orchestrator._on_command_event({**command, 'timestamp': datetime(2026, 1, 1)})
@@ -2461,8 +2461,10 @@ def test_a_private_key_pasted_into_a_bash_without_the_hook_is_not_saved(app, orc
         rows = CommandEvent.query.order_by(CommandEvent.id).all()
         assert [row.command for row in rows] == [kept[0], SENSITIVE_PLACEHOLDER, SENSITIVE_PLACEHOLDER, *kept[1:]]
         rows[0].command = key  # Saved before the filter knew it
+        rows[1].working_directory = folder = '/home/me/Projects/2026/Something/Very/Long/That/Goes/On/And/On'
         db.session.commit()
         found = scrub(apply=True)['commands']
         assert found == [rows[0].id] and rows[0].command == SENSITIVE_PLACEHOLDER
+        assert rows[1].working_directory == folder
         CommandEvent.query.delete()
         db.session.commit()

@@ -102,8 +102,9 @@ CARD_NUMBER = re.compile(r'(?<![\w.-])(?:[2-6]\d{3}(?:(?: ?\d{4}){3}|(?:-\d{4}){
                          r'|3[47]\d{2}(?: ?\d{6} ?|-\d{6}-)\d{5})(?![\w-]|\.\d)')
 
 
-# A line of a key pasted into the terminal: a bash without the hook writes each line to its history like a command
-KEY_LINE = re.compile(r'(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9+/=]{48,80}')
+# A line of a key pasted into the terminal: a bash without the hook writes each line to its history like a command.
+# Not the path of a program
+KEY_LINE = re.compile(r'(?!/[a-z]+/)(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9+/=]{48,80}')
 
 
 def _has_card_number(text: str) -> bool:
