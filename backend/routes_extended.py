@@ -159,7 +159,7 @@ def register_extended_routes(app):
             return jsonify({'success': False, 'error': 'Not found'}), 404
         try:
             # Locked before its OCR row, in the order scrub takes them, or the two could wait for each other
-            event = db.session.get(model, event_id, with_for_update=True)
+            event = db.session.get(model, event_id)
             if not event:
                 return jsonify({'success': False, 'error': 'Event not found'}), 404
 
@@ -167,7 +167,7 @@ def register_extended_routes(app):
             text_column = {'activity': ActivityEvent.window_title, 'commands': CommandEvent.command}.get(kind)
             if text_column is not None and event.embedding:
                 twin = model.query.filter(text_column == getattr(event, text_column.key), model.id != event_id).first()
-                if twin and not twin.embedding:
+                twin = db.session.query(model).filter(text_column == getattr(event, text_column.key), model.id != event_id).first()
                     twin.embedding = event.embedding
                     db.session.commit()
 
