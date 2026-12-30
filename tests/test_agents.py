@@ -2,6 +2,7 @@ import os
 import sys
 import shutil
 import time
+from datetime import datetime
 
 import pytest
 
@@ -2445,3 +2446,23 @@ def test_a_downloaded_search_model_is_loaded_without_asking_the_network(monkeypa
     processor = LLMProcessor()
     assert processor.generate_embedding('a') == processor.generate_embedding('b') == [1.0]
     assert asked == loads
+
+
+def test_a_private_key_pasted_into_a_bash_without_the_hook_is_not_saved(app, orchestrator):
+    from models_extended import CommandEvent, db
+    from scrub import scrub
+
+    key = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gt'
+    kept = ['cat > key <<EOF', 'EOF', 'sha256sum -c ' + 'a1' * 32, 'cd /home/me/Projects/2026/Something/Very/Long/That/Goes/On/And/On']
+    logger = CommandLogger()
+    for command in logger._parse_bash_history([kept[0], '-----BEGIN OPENSSH PRIVATE KEY-----', key, *kept[1:]]):
+        orchestrator._on_command_event({**command, 'timestamp': datetime(2026, 1, 1)})
+    with app.app_context():
+        rows = CommandEvent.query.order_by(CommandEvent.id).all()
+        assert [row.command for row in rows] == [kept[0], SENSITIVE_PLACEHOLDER, SENSITIVE_PLACEHOLDER, *kept[1:]]
+        rows[0].command = key  # Saved before the filter knew it
+        db.session.commit()
+        found = scrub(apply=True)['commands']
+        assert found == [rows[0].id] and rows[0].command == SENSITIVE_PLACEHOLDER
+        CommandEvent.query.delete()
+        db.session.commit()

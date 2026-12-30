@@ -3,21 +3,21 @@ Re-run the credential filter over events that are already saved
 """
 import json
 
-from agents.ocr_agent import SENSITIVE_PLACEHOLDER, WINDOW_FIELDS, filter_picture_text, filter_sensitive_content
+from agents.ocr_agent import SENSITIVE_PLACEHOLDER, WINDOW_FIELDS, filter_command, filter_picture_text, filter_sensitive_content
 from extensions import db
 from images import remove_deleted_images
 from models_extended import ActivityEvent, ClipboardEvent, CommandEvent, DeletedImage, OCRResult
 
-def _filtered(value):
-    return filter_sensitive_content(value) if value else value
+def _filtered(value, credential_filter=filter_sensitive_content):
+    return credential_filter(value) if value else value
 
 
-def _scrub_fields(row, fields) -> bool:
+def _scrub_fields(row, fields, credential_filter=filter_sensitive_content) -> bool:
     """Filter the given text fields of a row in place, True if any changed"""
     changed = False
     for field in fields:
         value = getattr(row, field)
-        if _filtered(value) != value:
+        if _filtered(value, credential_filter) != value:
             setattr(row, field, SENSITIVE_PLACEHOLDER)
             changed = True
     return changed
@@ -94,7 +94,7 @@ def scrub(apply: bool = False, remove_images: bool = True) -> dict:
             if _scrub_fields(event, WINDOW_FIELDS):
                 found['activity'].append(event.id)
         for event in _in_steps(CommandEvent, apply):
-            if _scrub_fields(event, ('command', 'working_directory')):
+            if _scrub_fields(event, ('command', 'working_directory'), filter_command):
                 # Tags the summary queue made from the command
                 metadata = _metadata_dict(event.event_metadata)
                 if metadata.pop('command_tags', None) is not None:

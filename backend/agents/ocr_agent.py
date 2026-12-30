@@ -102,6 +102,10 @@ CARD_NUMBER = re.compile(r'(?<![\w.-])(?:[2-6]\d{3}(?:(?: ?\d{4}){3}|(?:-\d{4}){
                          r'|3[47]\d{2}(?: ?\d{6} ?|-\d{6}-)\d{5})(?![\w-]|\.\d)')
 
 
+# A line of a key pasted into the terminal: a bash without the hook writes each line to its history like a command
+KEY_LINE = re.compile(r'(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9+/=]{48,80}')
+
+
 def _has_card_number(text: str) -> bool:
     """True for a number with a valid card check digit (Luhn), so most other long numbers are kept"""
     for match in CARD_NUMBER.finditer(text):
@@ -117,6 +121,11 @@ def filter_sensitive_content(text: str) -> str:
     if any(pattern.search(one_line) for pattern in SENSITIVE_PATTERNS) or _has_card_number(text):
         return SENSITIVE_PLACEHOLDER
     return text
+
+
+def filter_command(command: str) -> str:
+    """The same for a shell command"""
+    return SENSITIVE_PLACEHOLDER if KEY_LINE.fullmatch(command) else filter_sensitive_content(command)
 
 
 def filter_picture_text(text: str) -> str:
