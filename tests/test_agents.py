@@ -2,6 +2,7 @@ import io
 import os
 import random
 import string
+import subprocess
 import sys
 import shutil
 import time
@@ -2557,3 +2558,30 @@ def test_random_copies_are_a_picture_or_text_never_the_wrong_one():
 def test_hook_leaves_out_a_hidden_command_whose_space_zsh_takes_away(hooked, tmp_path):
     run_shell(tmp_path, 'zsh', 'setopt HIST_REDUCE_BLANKS\n echo hidden\necho  shown\nexit\n')
     assert [c['command'] for c in hooked.read_new_commands()] == ['setopt HIST_REDUCE_BLANKS', 'echo shown']
+
+
+@pytest.mark.parametrize('copied_before', [False, True])
+def test_the_path_gnome_keeps_of_a_copied_picture_is_not_a_copy(monkeypatch, copied_before):
+    from agents.clipboard_watcher import ClipboardWatcher
+
+    viewer = {'image/png': b'\x89PNG', 'UTF8_STRING': 'file:///a.png', 'text/uri-list': 'file:///a.png'}
+    offered = {}
+
+    def fake_run(command, **kwargs):
+        target = command[command.index('-t') + 1] if '-t' in command else 'UTF8_STRING'
+        content = '\n'.join(offered) if target == 'TARGETS' else offered.get(target, '')
+        return subprocess.CompletedProcess(command, 0 if content else 1, content, '')
+
+    saved = []
+    watcher = ClipboardWatcher(on_change_callback=lambda copy: saved.append(copy['content']))
+    watcher.platform = 'xclip'
+    monkeypatch.setattr(subprocess, 'run', fake_run)
+    offered.update(viewer)
+    if copied_before:
+        watcher._skip_current_copy()  # As when capture starts
+    watcher._check_clipboard()
+    for text in ('file:///a.png', 'next'):  # The viewer is closed, then something else is copied
+        offered.clear()
+        offered['UTF8_STRING'] = text
+        watcher._check_clipboard()
+    assert saved == ([] if copied_before else [b'\x89PNG']) + ['next']
