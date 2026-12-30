@@ -166,25 +166,27 @@ def register_extended_routes(app):
             image_path = getattr(event, 'image_path', None)
             text_column = {'activity': ActivityEvent.window_title, 'commands': CommandEvent.command}.get(kind)
             if text_column is not None and event.embedding:
-                # It stands for all events with this text, so search still finds the others
                 twin = model.query.filter(text_column == getattr(event, text_column.key), model.id != event_id).first()
                 if twin and not twin.embedding:
                     twin.embedding = event.embedding
-            db.session.delete(event)
-            # Always queued: capture removes the file only once no event uses it
-            if image_path:
-                db.session.add(DeletedImage(path=image_path))
-            db.session.commit()
-            return jsonify({'success': True, 'id': event_id}), 200
+                    db.session.commit()
+
+        elif kind == 'clipboard':
+            event = db.session.get(ClipboardEvent, event_id)
+            if not event:
+                return jsonify({'success': False, 'error': 'Event not found'}), 404
+
+            ocr = OCRResult.query.filter_by(clipboard_event_id=event_id).first()
         except Exception as e:
             db.session.rollback()
-            return jsonify({'success': False, 'error': str(e)}), 500
-    
-    @app.route('/api/clipboard', methods=['GET'])
-    def get_clipboard_events():
-        """Get clipboard events with advanced filtering."""
-        try:
-            # Query parameters
+        elif kind == 'activity':
+            event = db.session.get(ActivityEvent, event_id)
+            if not event:
+                return jsonify({'success': False, 'error': 'Event not found'}), 404
+        elif kind == 'commands':
+            event = db.session.get(CommandEvent, event_id)
+            if not event:
+                return jsonify({'success': False, 'error': 'Event not found'}), 404
             limit = query_number('limit', 50)
             offset = query_number('offset', 0)
             content_type_filter = request.args.get('content_type', None)  # 'url', 'code', 'json', 'text', 'image'
