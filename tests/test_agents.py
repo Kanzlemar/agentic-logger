@@ -2552,3 +2552,8 @@ def test_random_copies_are_a_picture_or_text_never_the_wrong_one():
         Image.new(mode, size).save(copied, kind)
         with Image.open(io.BytesIO(OCRAgent._as_png(copied.getvalue()))) as saved:
             assert (saved.format, saved.size) == ('PNG', size), (mode, kind)
+
+
+def test_hook_leaves_out_a_hidden_command_whose_space_zsh_takes_away(hooked, tmp_path):
+    run_shell(tmp_path, 'zsh', 'setopt HIST_REDUCE_BLANKS\n echo hidden\necho  shown\nexit\n')
+    assert [c['command'] for c in hooked.read_new_commands()] == ['setopt HIST_REDUCE_BLANKS', 'echo shown']
