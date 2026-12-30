@@ -114,6 +114,8 @@ def test_ordinary_text_is_kept(text):
                                   'docker login -u me --password-stdin <<< "hunter2"',
                                   'docker login -u me --password-stdin ghcr.io <<< "hunter2"',
                                   'gpg --batch --passphrase-fd 0 -d a.gpg <<< hunter2',
+                                  "echo '$ecret12' | docker login -u me --password-stdin",
+                                  "docker login -u me --password-stdin <<< '$ecret12'",
                                   'cd app && echo hunter2 | docker login -u me --password-stdin && docker push x',
                                   'docker exec db mysql -u root -phunter2', 'curl -u me:pw https://x'])
 def test_more_credentials_are_replaced(text):

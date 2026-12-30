@@ -57,9 +57,9 @@ SENSITIVE_PATTERNS = [
         r"\bnet\s+user\s+\S{1,60}\s+[^\s/*]\S{0,100}\s+/add\b",
         r"\b(?:echo|printf)\s[^\n|]{0,300}\|\s*(?:sudo\s+(?:-\S{1,20}\s+){0,5}(?-i:-[a-zA-Z]{0,8}S)\b|(?:sudo\s+)?chpasswd\b)",
         # echo hunter2 | docker login --password-stdin, but not echo "$TOKEN" |
-        r"\b(?:echo|printf)\s(?!\s{0,9}(?:-\w{1,3}\s{1,9}|[\"']?%s(?:\\n)?[\"']?\s{1,9}){0,2}[\"']?\$)(?:(?!&&|;\s)[^\n|]){1,300}\|[^\n|]{0,300}"
+        r"\b(?:echo|printf)\s(?!\s{0,9}(?:-\w{1,3}\s{1,9}|[\"']?%s(?:\\n)?[\"']?\s{1,9}){0,2}\"?\$)(?:(?!&&|;\s)[^\n|]){1,300}\|[^\n|]{0,300}"
         r"\s--pass(?:word|phrase)-(?:stdin|fd)\b",
-        r"\s--pass(?:word|phrase)-(?:stdin|fd)\b[^\n;&|]{0,300}<<<\s{0,5}[\"']?[^\s$\"']",
+        r"\s--pass(?:word|phrase)-(?:stdin|fd)\b[^\n;&|]{0,300}<<<\s{0,5}(?:'[^\s']|\"?[^\s$\"'])",
         r":_(?:authToken|auth|password)\s+[^\s$]",  # npm config set
         r"<(?:password|passwd|secret|token|api[_-]?key)>[^\s<$][^<]{0,300}</",  # XML, but not <password> in a usage text
         r"\b(?:contraseña|passwort|kennwort|mot de passe|senha|wachtwoord|hasło)\s*[:=]\s*\S",
